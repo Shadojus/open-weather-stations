@@ -14,6 +14,7 @@ import {
   haversineKm,
   openStationDatabase,
   parseDwdPoiCsv,
+  parseMetNorwayForecast,
   parseMetarObservation,
   parseMetarText
 } from "../src/index.mjs";
@@ -217,17 +218,79 @@ describe("parsers & allowlist", () => {
     assert.equal(calculateRelativeHumidity(null, 10), null);
   });
 
-  test("DWD POI CSV parser (semicolon, decimal comma)", () => {
+  test("DWD POI CSV parser (real -BEOB.csv headers, semicolon, decimal comma, km->m)", () => {
     const csv = [
-      "date;time;temperature_at_2_meter_above_ground;dew_point_temperature_at_2_meter_above_ground;mean_wind_speed_during_last_10_min_at_10_meters_above_ground;pressure_reduced_to_mean_sea_level",
-      "datum;zeit;°C;°C;km/h;hPa",
-      "15.01.26;11:00;3,5;0,5;18;1019,2"
+      "surface observations;Parameter description;cloud_cover_total;dew_point_temperature_at_2_meter_above_ground;dry_bulb_temperature_at_2_meter_above_ground;horizontal_visibility;maximum_wind_speed_last_hour;mean_wind_direction_during_last_10 min_at_10_meters_above_ground;mean_wind_speed_during last_10_min_at_10_meters_above_ground;present_weather;pressure_reduced_to_mean_sea_level;relative_humidity",
+      "10961;Unit;%;Grad C;Grad C;km;km/h;Grad;km/h;CODE_TABLE;hPa;%",
+      "Datum;Uhrzeit (UTC);Wolkenbedeckung;Taupunkt;Temperatur;Sichtweite;Windboen;Windrichtung;Windgeschwindigkeit;Wetter;Druck;Feuchte",
+      "28.11.26;13:00;0;-13,8;-3,4;75;9;170;5;1;---;44"
     ].join("\n");
-    const o = parseDwdPoiCsv(csv, { stationId: "DWD-10865" });
-    assert.equal(o.stationId, "DWD-10865");
-    assert.equal(o.observedAt, "2026-01-15T11:00:00.000Z");
+    const o = parseDwdPoiCsv(csv);
+    assert.equal(o.stationId, "DWD-10961");
+    assert.equal(o.observedAt, "2026-11-28T13:00:00.000Z");
     assert.equal(o.source, "dwd-cdc-poi");
+    assert.equal(o.temperatureC, -3.4);
+    assert.equal(o.dewpointC, -13.8);
+    assert.equal(o.humidityPct, 44);
+    assert.ok(o.pressureHpa !== null && o.pressureHpa > 650 && o.pressureHpa < 750);
+    assert.equal(o.windDirectionDeg, 170);
+    assert.equal(o.windSpeedKmh, 5);
+    assert.equal(o.windGustKmh, 9);
+    assert.equal(o.visibilityM, 75000);
+    assert.equal(o.cloudCover, "CLR");
+    assert.equal(o.condition, "Clear");
     assert.throws(() => parseDwdPoiCsv("only-header"));
+  });
+
+  test("MET Norway compact forecast parser + live station routing + GSA-11146 mapping", async () => {
+    const metPayload = {
+      properties: {
+        timeseries: [
+          {
+            time: "2026-11-28T14:00:00Z",
+            data: {
+              instant: {
+                details: {
+                  air_pressure_at_sea_level: 1036.6,
+                  air_temperature: 1.2,
+                  cloud_area_fraction: 100,
+                  relative_humidity: 76.4,
+                  wind_from_direction: 167,
+                  wind_speed: 3.0
+                }
+              },
+              next_1_hours: { summary: { symbol_code: "cloudy" } }
+            }
+          }
+        ]
+      }
+    };
+    const parsed = parseMetNorwayForecast(metPayload, { stationId: "METNO-01492" });
+    assert.equal(parsed.stationId, "METNO-01492");
+    assert.equal(parsed.temperatureC, 1.2);
+    assert.ok(parsed.dewpointC !== null);
+    assert.equal(parsed.humidityPct, 76);
+    assert.equal(parsed.pressureHpa, 1036.6);
+    assert.equal(parsed.windSpeedKmh, 10.8);
+
+    const fMet = fakeFetch(() => jsonResponse(metPayload));
+    const wsMet = createWeatherStations({ fetchImpl: fMet });
+    const metObs = await wsMet.getLatestObservation("METNO-01492", { live: true });
+    assert.equal(metObs.isLive, true);
+    assert.equal(metObs.source, "met-norway");
+    assert.match(fMet.calls[0], /^https:\/\/api\.met\.no\/weatherapi\/locationforecast\/2\.0\/compact\?/);
+
+    const fGsa = fakeFetch(() =>
+      new Response("time,station,TL,TP,RF,P,PRED,DD,FF,FFX\n2026-11-28T14:50+00:00,11343,-8.7,-14.9,61.0,696.4,707.4,27.0,4.9,5.7\n", { status: 200 })
+    );
+    const wsGsa = createWeatherStations({ fetchImpl: fGsa });
+    const gsaObs = await wsGsa.getLatestObservation("GSA-11146", { live: true });
+    assert.equal(gsaObs.isLive, true);
+    assert.equal(gsaObs.temperatureC, -8.7);
+    assert.match(fGsa.calls[0], /station_ids=11343/);
+
+    const mswSource = SOURCES.sources.find((s) => s.id === "meteoswiss");
+    assert.equal(mswSource.liveSupported, false);
   });
 
   test("assertAllowedUrl enforces https + allowlist", () => {
@@ -461,12 +524,20 @@ describe("CLI", () => {
     };
   }
 
-  test("near --json", async () => {
+  test("near --json (space and comma syntax + flag order)", async () => {
     const { buf, io } = capture();
     const code = await runCli(["near", "48.35", "11.79", "--radius", "50", "--json"], io);
     assert.equal(code, 0);
     const body = JSON.parse(buf.out);
     assert.equal(body.stations[0].stationId, "EDDM");
+
+    const cComma = capture();
+    assert.equal(await runCli(["--json", "near", "48.14,11.58", "--radius", "50"], cComma.io), 0);
+    assert.equal(JSON.parse(cComma.buf.out).stations[0].stationId, "EDDM");
+
+    const cNeg = capture();
+    assert.equal(await runCli(["near", "-33.94,151.18", "--json"], cNeg.io), 0);
+    assert.ok(Array.isArray(JSON.parse(cNeg.buf.out).stations));
   });
 
   test("near human table", async () => {

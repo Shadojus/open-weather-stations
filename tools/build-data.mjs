@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { fetchLiveMetar } from "../src/sources/metar.mjs";
 import { SQLITE_SCHEMA_SQL } from "../src/sqlite.mjs";
@@ -229,10 +229,19 @@ export async function buildStationDatabase(options = {}) {
   };
 }
 
-const isMain =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      pathToFileURL(fs.realpathSync(process.argv[1])).href ===
+      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href
+    );
+  } catch {
+    return false;
+  }
+}
 
-if (isMain) {
+if (isMainModule()) {
   try {
     const args = parseCliArgs(process.argv.slice(2));
     if (args.help) {

@@ -137,17 +137,28 @@ export declare function fetchLiveMetar(
 
 export declare function parseDwdPoiCsv(
   csvText: string,
-  options?: { stationId?: string; source?: string }
+  options?: { stationId?: string; source?: string; elevationM?: number }
 ): Observation;
 
 export declare function fetchLiveDwdPoi(
   wmoId: string,
-  options?: { stationId?: string; fetchImpl?: typeof fetch; timeoutMs?: number }
+  options?: { stationId?: string; elevationM?: number; fetchImpl?: typeof fetch; timeoutMs?: number }
 ): Promise<Observation>;
 
 export declare function fetchLiveGeoSphere(
   wmoOrTawesId: string,
   options?: { stationId?: string; fetchImpl?: typeof fetch; timeoutMs?: number }
+): Promise<Observation>;
+
+export declare function parseMetNorwayForecast(
+  payload: Record<string, unknown>,
+  options?: { stationId?: string; nowMs?: number }
+): Observation;
+
+export declare function fetchLiveMetNorway(
+  lat: number,
+  lng: number,
+  options?: { stationId?: string; altitude?: number; fetchImpl?: typeof fetch; timeoutMs?: number }
 ): Promise<Observation>;
 
 export declare function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number;

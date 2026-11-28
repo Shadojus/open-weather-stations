@@ -96,7 +96,7 @@
       "country": "CH",
       "endpoint": "https://data.geo.admin.ch/ch.meteoschweiz.messwerte-aktuell/vqha80.csv",
       "host": "data.geo.admin.ch",
-      "liveSupported": true,
+      "liveSupported": false,
       "license": "CC BY 4.0",
       "spdx": "CC-BY-4.0",
       "attribution": "Source: MeteoSwiss (Open Government Data Switzerland)",

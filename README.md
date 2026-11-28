@@ -104,7 +104,7 @@ CLI: `shadojus-weather-stations near 48.35 11.79 --json`. See [`python/`](python
 | Deutscher Wetterdienst (DWD) Open Data | DE | CC BY 4.0 | yes |
 | NOAA NCEI GHCNh / ISD | Global | Public domain | catalog only |
 | GeoSphere Austria TAWES | AT | CC BY 4.0 | yes |
-| MET Norway | NO | CC BY 4.0 | catalog only |
+| MET Norway | NO | CC BY 4.0 | yes |
 | MeteoSwiss SwissMetNet | CH | CC BY 4.0 | catalog only |
 
 When you redistribute observations from CC BY sources, keep the attribution string from `GET /v1/sources`. Live requests identify themselves with a descriptive `User-Agent`; please be a good citizen and cache (the server already does).

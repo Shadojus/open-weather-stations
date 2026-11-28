@@ -178,11 +178,43 @@
     return svg;
   }
 
+  function mapWmoCode(code, cloudPct) {
+    var wmo = {
+      0: 'Clear', 1: 'Fair', 2: 'Partly Cloudy', 3: 'Overcast',
+      45: 'Fog', 48: 'Freezing Fog',
+      51: 'Light Drizzle', 53: 'Drizzle', 55: 'Heavy Drizzle',
+      61: 'Light Rain', 63: 'Rain', 65: 'Heavy Rain',
+      66: 'Light Freezing Rain', 67: 'Freezing Rain',
+      71: 'Light Snow', 73: 'Snow', 75: 'Heavy Snow', 77: 'Snow Grains',
+      80: 'Light Rain Showers', 81: 'Rain Showers', 82: 'Heavy Rain Showers',
+      85: 'Snow Showers', 86: 'Heavy Snow Showers',
+      95: 'Thunderstorm', 96: 'Thunderstorm with Hail', 99: 'Heavy Thunderstorm'
+    };
+    if (typeof code === 'number' && wmo[code]) return wmo[code];
+    if (typeof cloudPct === 'number') {
+      if (cloudPct <= 5) return 'Clear';
+      if (cloudPct <= 25) return 'Fair';
+      if (cloudPct <= 55) return 'Partly Cloudy';
+      if (cloudPct <= 87) return 'Mostly Cloudy';
+      return 'Overcast';
+    }
+    return 'Live Telemetry';
+  }
+
+  function mapCloudPct(pct) {
+    if (typeof pct !== 'number' || !isFinite(pct)) return null;
+    if (pct <= 5) return 'CLR';
+    if (pct <= 25) return 'FEW';
+    if (pct <= 55) return 'SCT';
+    if (pct <= 87) return 'BKN';
+    return 'OVC';
+  }
+
   function renderInspector(s, obs, mode, note) {
     var box = $('inspector'); clear(box);
     var o = obs || {};
-    var badge = el('span', { 'class': 'badge ' + (mode === 'live' ? 'live' : 'off'), text: mode === 'live' ? 'LIVE' : (mode === 'offline' ? 'OFFLINE · SAMPLE' : 'SAMPLE') });
-    var btn = el('button', { type: 'button', id: 'fetchLive', text: 'Fetch live METAR' });
+    var badge = el('span', { 'class': 'badge ' + (mode === 'live' ? 'live' : 'off'), text: mode === 'live' ? 'LIVE TELEMETRY' : (mode === 'offline' ? 'OFFLINE · SAMPLE' : 'SAMPLE') });
+    var btn = el('button', { type: 'button', id: 'fetchLive', text: 'Fetch Live' });
     btn.addEventListener('click', function () { fetchLive(s, btn); });
     box.appendChild(el('div', { 'class': 'ihead' }, [
       el('div', {}, [
@@ -222,9 +254,52 @@
 
   function fetchLive(s, btn) {
     var id = s.icaoId || s.stationId;
+    var isBrowserHttp = typeof location !== 'undefined' && (location.protocol === 'https:' || location.protocol === 'http:');
     btn.disabled = true; btn.textContent = 'Fetching…';
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 15000);
+
+    if (isBrowserHttp) {
+      var omUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(s.lat) +
+        '&longitude=' + encodeURIComponent(s.lng) +
+        '&current=temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,weather_code';
+      var pOm;
+      try {
+        pOm = fetch(omUrl, ctl ? { signal: ctl.signal } : {});
+      } catch (e) { pOm = Promise.reject(e); }
+      pOm.then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (data) {
+          clearTimeout(timer);
+          var cur = data && data.current;
+          if (!cur) throw new Error('no current observation');
+          var kmh = typeof cur.wind_speed_10m === 'number' ? Math.round(cur.wind_speed_10m * 10) / 10 : null;
+          var kt = kmh !== null ? Math.round((kmh / 1.852) * 10) / 10 : null;
+          var rawTime = cur.time ? (cur.time.indexOf('Z') >= 0 ? cur.time : cur.time + 'Z') : new Date().toISOString();
+          var obs = {
+            observedAt: rawTime,
+            temperatureC: typeof cur.temperature_2m === 'number' ? cur.temperature_2m : null,
+            dewpointC: typeof cur.dew_point_2m === 'number' ? cur.dew_point_2m : null,
+            humidityPct: typeof cur.relative_humidity_2m === 'number' ? Math.round(cur.relative_humidity_2m) : null,
+            pressureHpa: typeof cur.surface_pressure === 'number' ? cur.surface_pressure : null,
+            windDirectionDeg: typeof cur.wind_direction_10m === 'number' ? Math.round(cur.wind_direction_10m) : null,
+            windSpeedKt: kt,
+            windSpeedKmh: kmh,
+            windGustKmh: typeof cur.wind_gusts_10m === 'number' ? Math.round(cur.wind_gusts_10m * 10) / 10 : null,
+            visibilityM: null,
+            cloudCover: mapCloudPct(cur.cloud_cover),
+            condition: mapWmoCode(cur.weather_code, cur.cloud_cover),
+            rawMetar: null
+          };
+          liveObs[s.stationId] = obs;
+          if (selected === s) renderInspector(s, obs, 'live', 'Live current observation via Open-Meteo (CORS-enabled).');
+        })
+        .catch(function (err) {
+          clearTimeout(timer);
+          if (selected === s) renderInspector(s, s.sampleObservation, 'offline', 'Live fetch failed (' + (err && err.name === 'AbortError' ? 'timeout' : (err && err.message) || 'network') + '); showing bundled sample.');
+        });
+      return;
+    }
+
     var p;
     try {
       p = fetch('https://aviationweather.gov/api/data/metar?ids=' + encodeURIComponent(id) + '&format=json', ctl ? { signal: ctl.signal } : {});
@@ -233,14 +308,20 @@
       .then(function (arr) {
         clearTimeout(timer);
         if (!Array.isArray(arr) || !arr.length) throw new Error('no data');
-        var m = arr[0], kt = m.wspd, sample = s.sampleObservation || {};
+        var m = arr[0], kt = m.wspd;
+        var visM = null;
+        if (m.visib != null) {
+          var vs = String(m.visib).trim().replace(/\+$/, '').replace(/SM$/i, '');
+          var vn = parseFloat(vs);
+          if (isFinite(vn)) visM = vn <= 50 ? Math.round(vn * 1609.34) : Math.round(vn);
+        }
         var obs = {
           observedAt: m.reportTime || (m.obsTime ? new Date(m.obsTime * 1000).toISOString() : null),
-          temperatureC: m.temp, dewpointC: m.dewp, humidityPct: sample.humidityPct,
+          temperatureC: m.temp, dewpointC: m.dewp, humidityPct: null,
           pressureHpa: m.altim, windDirectionDeg: typeof m.wdir === 'number' ? m.wdir : null,
           windSpeedKt: kt, windSpeedKmh: typeof kt === 'number' ? Math.round(kt * 1.852 * 10) / 10 : null,
           windGustKmh: typeof m.wgst === 'number' ? Math.round(m.wgst * 1.852 * 10) / 10 : null,
-          visibilityM: typeof m.visib === 'number' ? Math.round(m.visib * 1609) : null,
+          visibilityM: visM,
           cloudCover: m.cover || (m.clouds && m.clouds[0] && m.clouds[0].cover) || null,
           condition: m.wxString || null, rawMetar: m.rawOb
         };

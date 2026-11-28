@@ -114,7 +114,7 @@ function parseVisibilityToken(tokens, idx) {
   if (/^P?\d+SM$/.test(tok)) {
     const miles = Number.parseFloat(tok.replace(/^P/, "").replace(/SM$/, ""));
     return {
-      visibilityM: Math.min(9999, Math.round(miles * 1609.344)),
+      visibilityM: Math.round(miles * 1609.34),
       cavok: false,
       consumed: 1
     };
@@ -392,12 +392,12 @@ export function parseMetarObservation(input, fallbackStationId) {
     if (vStr.endsWith("+")) {
       const miles = Number.parseFloat(vStr.slice(0, -1));
       if (Number.isFinite(miles)) {
-        visibilityM = Math.min(9999, Math.round(miles * 1609.344));
+        visibilityM = Math.round(miles * 1609.34);
       }
     } else {
       const num = Number.parseFloat(vStr);
       if (Number.isFinite(num)) {
-        visibilityM = num <= 50 ? Math.min(9999, Math.round(num * 1609.344)) : Math.round(num);
+        visibilityM = num <= 50 ? Math.round(num * 1609.34) : Math.round(num);
       }
     }
   }

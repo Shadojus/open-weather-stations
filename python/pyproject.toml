@@ -17,4 +17,4 @@ shadojus-weather-stations = "shadojus_weather_stations.cli:main"
 packages = ["shadojus_weather_stations"]
 
 [tool.setuptools.package-data]
-shadojus_weather_stations = ["data/seed.json", "py.typed"]
+shadojus_weather_stations = ["data/seed.json", "data/SOURCES.json", "py.typed"]

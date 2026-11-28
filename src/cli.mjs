@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createWeatherStations } from "./index.mjs";
 import { runStdioMcp } from "./mcp.mjs";
@@ -11,7 +10,7 @@ const HELP = `open-weather-stations ${VERSION}
 Public weather & METAR station directory: CLI, REST server and MCP server.
 
 Usage:
-  open-weather-stations near <lat> <lng> [--radius <km>] [--limit <n>] [--country CC] [--network <id>] [--live]
+  open-weather-stations near <lat> <lng> | <lat>,<lng> [--radius <km>] [--limit <n>] [--country CC] [--network <id>] [--live]
   open-weather-stations station <id> [--live]
   open-weather-stations search [query...] [--country CC] [--network <id>] [--limit <n>]
   open-weather-stations sources
@@ -26,23 +25,114 @@ Options:
   -v, --version  Show version
 `;
 
-const OPTIONS = {
-  json: { type: "boolean" },
-  live: { type: "boolean" },
-  mcp: { type: "boolean" },
-  help: { type: "boolean", short: "h" },
-  version: { type: "boolean", short: "v" },
-  radius: { type: "string" },
-  limit: { type: "string" },
-  country: { type: "string" },
-  network: { type: "string" },
-  port: { type: "string" },
-  host: { type: "string" },
-  db: { type: "string" },
-  "trust-proxy": { type: "boolean" }
-};
+const BOOLEAN_FLAGS = new Set([
+  "json",
+  "live",
+  "mcp",
+  "help",
+  "version",
+  "trust-proxy"
+]);
+
+const STRING_FLAGS = new Set([
+  "radius",
+  "limit",
+  "country",
+  "network",
+  "port",
+  "host",
+  "db"
+]);
+
+const SHORT_FLAGS = Object.freeze({
+  "-h": "help",
+  "-v": "version"
+});
 
 class UsageError extends Error {}
+
+function isNumericArg(token) {
+  return /^-[0-9]+(?:\.[0-9]+)?(?:,-?[0-9]+(?:\.[0-9]+)?)?$/.test(token);
+}
+
+function parseCliArgv(argv) {
+  const values = {};
+  const positionals = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i]);
+
+    if (arg === "--") {
+      for (let j = i + 1; j < argv.length; j += 1) {
+        positionals.push(String(argv[j]));
+      }
+      break;
+    }
+
+    if (SHORT_FLAGS[arg]) {
+      values[SHORT_FLAGS[arg]] = true;
+      continue;
+    }
+
+    if (arg.startsWith("--")) {
+      const eqIdx = arg.indexOf("=");
+      const rawName = eqIdx === -1 ? arg.slice(2) : arg.slice(2, eqIdx);
+      const inlineVal = eqIdx === -1 ? undefined : arg.slice(eqIdx + 1);
+
+      if (BOOLEAN_FLAGS.has(rawName)) {
+        if (inlineVal === undefined) {
+          values[rawName] = true;
+        } else if (inlineVal === "true" || inlineVal === "1") {
+          values[rawName] = true;
+        } else if (inlineVal === "false" || inlineVal === "0") {
+          values[rawName] = false;
+        } else {
+          throw new UsageError(`Flag --${rawName} does not take a value`);
+        }
+        continue;
+      }
+
+      if (STRING_FLAGS.has(rawName)) {
+        if (inlineVal !== undefined) {
+          values[rawName] = inlineVal;
+        } else {
+          if (i + 1 >= argv.length) {
+            throw new UsageError(`Option --${rawName} requires a value`);
+          }
+          values[rawName] = String(argv[i + 1]);
+          i += 1;
+        }
+        continue;
+      }
+
+      throw new UsageError(`Unknown option "${arg}"`);
+    }
+
+    if (arg.startsWith("-") && arg.length > 1 && !isNumericArg(arg)) {
+      throw new UsageError(`Unknown option "${arg}"`);
+    }
+
+    positionals.push(arg);
+  }
+
+  return { values, positionals };
+}
+
+function parseNearCoords(args) {
+  if (args.length === 1 && args[0].includes(",")) {
+    const parts = args[0].split(",").map((s) => s.trim());
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      throw new UsageError("near requires <lat> <lng> or <lat>,<lng>");
+    }
+    return [num(parts[0], "lat"), num(parts[1], "lng")];
+  }
+  if (args.length === 2) {
+    const rawLat = args[0].replace(/,+$/, "").trim();
+    const rawLng = args[1].trim();
+    return [num(rawLat, "lat"), num(rawLng, "lng")];
+  }
+  throw new UsageError("near requires <lat> <lng> or <lat>,<lng>");
+}
 
 function num(value, name) {
   const n = Number(value);
@@ -118,7 +208,7 @@ export async function run(argv, io = {}) {
 
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+    parsed = parseCliArgv(argv);
   } catch (err) {
     stderr.write(`Error: ${err.message}\n\n${HELP}`);
     return 2;
@@ -154,8 +244,8 @@ export async function run(argv, io = {}) {
   try {
     switch (command) {
       case "near": {
-        if (args.length !== 2) throw new UsageError("near requires <lat> <lng>");
-        const stations = client.stationsNear(num(args[0], "lat"), num(args[1], "lng"), {
+        const [lat, lng] = parseNearCoords(args);
+        const stations = client.stationsNear(lat, lng, {
           radiusKm: values.radius !== undefined ? num(values.radius, "--radius") : undefined,
           limit: values.limit !== undefined ? num(values.limit, "--limit") : undefined,
           country: values.country,
@@ -260,8 +350,12 @@ export async function run(argv, io = {}) {
 }
 
 function isMain() {
+  if (!process.argv[1]) return false;
   try {
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+    return (
+      pathToFileURL(fs.realpathSync(process.argv[1])).href ===
+      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href
+    );
   } catch {
     return false;
   }

@@ -581,7 +581,7 @@ export function createServer(options = {}) {
 
   server.keepAliveTimeout = 5000;
   server.headersTimeout = 10_000;
-  server.requestTimeout = 15_000;
+  server.requestTimeout = 25_000;
   return server;
 }
 

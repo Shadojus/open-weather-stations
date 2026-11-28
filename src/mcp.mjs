@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import readline from "node:readline";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createWeatherStations } from "./index.mjs";
 import { VERSION } from "./server.mjs";
@@ -239,5 +241,24 @@ export function runStdioMcp(options = {}) {
       await Promise.allSettled([...pending]);
       resolve();
     });
+  });
+}
+
+function isMain() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      pathToFileURL(fs.realpathSync(process.argv[1])).href ===
+      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
+  runStdioMcp().catch((err) => {
+    process.stderr.write(`Fatal: ${err?.stack ?? err}\n`);
+    process.exitCode = 1;
   });
 }

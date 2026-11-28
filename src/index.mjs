@@ -20,6 +20,10 @@ import {
   parseDwdPoiCsv
 } from "./sources/dwd.mjs";
 import {
+  fetchLiveMetNorway,
+  parseMetNorwayForecast
+} from "./sources/metno.mjs";
+import {
   haversineKm,
   openStationDatabase,
   validateCoordinates
@@ -113,18 +117,25 @@ export function createWeatherStations(options = {}) {
     if (!rawId) return null;
 
     if (sqliteStore) {
-      return sqliteStore.getStation(rawId);
+      const hit = sqliteStore.getStation(rawId);
+      if (hit) return hit;
+      if (rawId.toUpperCase().replace(/^GSA-/, "") === "11343") {
+        return sqliteStore.getStation("GSA-11146");
+      }
+      return null;
     }
 
     const upper = rawId.toUpperCase();
     const stripped = upper.replace(/^(DWD|GSA|METNO|MSW|GHCN)-/, "");
+    const aliasWmo = stripped === "11343" ? "11146" : null;
     const stations = ensureMemoryStations();
 
     for (const st of stations) {
       if (
         st.stationId.toUpperCase() === upper ||
         (st.icaoId && st.icaoId.toUpperCase() === upper) ||
-        (st.wmoId && st.wmoId.toUpperCase() === upper)
+        (st.wmoId && st.wmoId.toUpperCase() === upper) ||
+        (aliasWmo && st.wmoId && st.wmoId.toUpperCase() === aliasWmo)
       ) {
         return structuredClone(st);
       }
@@ -222,7 +233,7 @@ export function createWeatherStations(options = {}) {
   async function getLatestObservation(id, obsOptions = {}) {
     const live = Boolean(obsOptions.live);
     const fetchImpl = obsOptions.fetchImpl ?? options.fetchImpl ?? globalThis.fetch;
-    const timeoutMs = obsOptions.timeoutMs ?? 7000;
+    const timeoutMs = obsOptions.timeoutMs ?? 15000;
     const station = getStation(id);
 
     if (!station) {
@@ -253,6 +264,15 @@ export function createWeatherStations(options = {}) {
     }
 
     try {
+      if (station.network === "met-norway") {
+        const metObs = await fetchLiveMetNorway(station.lat, station.lng, {
+          stationId: station.stationId,
+          altitude: station.elevationM,
+          fetchImpl,
+          timeoutMs
+        });
+        return { ...metObs, stationId: station.stationId, isLive: true, fallback: false };
+      }
       if (station.icaoId) {
         const liveList = await fetchLiveMetar([station.icaoId], { fetchImpl, timeoutMs });
         if (liveList.length > 0) {
@@ -266,12 +286,13 @@ export function createWeatherStations(options = {}) {
       } else if (station.network === "dwd-cdc-poi" && station.wmoId) {
         const dwdObs = await fetchLiveDwdPoi(station.wmoId, {
           stationId: station.stationId,
+          elevationM: station.elevationM,
           fetchImpl,
           timeoutMs
         });
         return { ...dwdObs, stationId: station.stationId, isLive: true, fallback: false };
-      } else if (station.network === "geosphere-austria" && station.wmoId) {
-        const gsaObs = await fetchLiveGeoSphere(station.wmoId, {
+      } else if (station.network === "geosphere-austria" && (station.wmoId || station.stationId)) {
+        const gsaObs = await fetchLiveGeoSphere(station.wmoId ?? station.stationId, {
           stationId: station.stationId,
           fetchImpl,
           timeoutMs
@@ -350,10 +371,12 @@ export {
   fetchAllowed,
   fetchLiveDwdPoi,
   fetchLiveGeoSphere,
+  fetchLiveMetNorway,
   fetchLiveMetar,
   haversineKm,
   openStationDatabase,
   parseDwdPoiCsv,
+  parseMetNorwayForecast,
   parseMetarObservation,
   parseMetarText
 };
