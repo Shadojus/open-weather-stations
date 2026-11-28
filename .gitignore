@@ -1,0 +1,26 @@
+# Node / Runtime
+node_modules/
+npm-debug.log*
+*.tgz
+
+# Generated SQLite artifacts (built on demand via npm run build:data)
+data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
+data/*.db
+data/*.manifest.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.venv/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

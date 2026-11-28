@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shadojus-weather-stations"
+version = "1.0.0"
+description = "Open weather stations: nearby lookup, search and latest observations"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+shadojus-weather-stations = "shadojus_weather_stations.cli:main"
+
+[tool.setuptools]
+packages = ["shadojus_weather_stations"]
+
+[tool.setuptools.package-data]
+shadojus_weather_stations = ["data/seed.json", "py.typed"]

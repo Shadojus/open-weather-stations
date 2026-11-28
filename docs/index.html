@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Weather Stations · Radar Explorer</title>
+<meta name="description" content="Explore open weather stations on an interactive map. Query via npx, REST, MCP or Python.">
+<meta name="theme-color" content="#07090E">
+<link rel="stylesheet" href="explorer.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top glass">
+  <div class="brand"><span class="dot"></span><h1>OPEN<b>WEATHER</b>STATIONS</h1></div>
+  <p class="sub">Radar Explorer · <span id="count">0</span> stations</p>
+</header>
+<main id="main">
+  <section class="glass mapwrap" aria-label="World map">
+    <div class="maptools">
+      <button type="button" id="zin" aria-label="Zoom in">+</button>
+      <button type="button" id="zout" aria-label="Zoom out">−</button>
+      <button type="button" id="zreset" aria-label="Reset view">⌂</button>
+    </div>
+    <svg id="map" viewBox="0 0 360 180" role="group" aria-label="Station map. Use the station list or Tab to markers; Enter selects." preserveAspectRatio="xMidYMid meet"></svg>
+    <div id="tip" class="tip" role="tooltip" hidden></div>
+  </section>
+
+  <aside class="glass side" aria-label="Station finder">
+    <div class="filters">
+      <label for="q">Search</label>
+      <input id="q" type="search" placeholder="Name, ICAO, WMO…" autocomplete="off">
+      <div class="row">
+        <div><label for="fc">Country</label><select id="fc"></select></div>
+        <div><label for="fn">Network</label><select id="fn"></select></div>
+      </div>
+      <p id="status" class="muted" aria-live="polite"></p>
+    </div>
+    <ul id="list" class="list" aria-label="Stations"></ul>
+  </aside>
+
+  <section class="glass inspector" aria-label="Station inspector" aria-live="polite" id="inspector">
+    <p class="muted">Select a station on the map or list.</p>
+  </section>
+
+  <section class="glass snippets" aria-label="Usage snippets">
+    <h2>Use it</h2>
+    <div role="tablist" id="tabs" aria-label="Snippet language"></div>
+    <div class="codewrap">
+      <pre id="code" tabindex="0"></pre>
+      <button type="button" id="copy">Copy</button>
+    </div>
+    <p id="copied" class="muted" aria-live="polite"></p>
+  </section>
+</main>
+<footer class="glass foot">
+  <p><b>Data attribution:</b> NOAA / NWS — public domain. DWD, GeoSphere Austria, MET Norway, MeteoSwiss — CC BY 4.0. Live METAR via aviationweather.gov.</p>
+  <p>Code released under the MIT License · <a href="https://github.com/shadojus/open-weather-stations">shadojus/open-weather-stations</a></p>
+</footer>
+<script src="explorer.js"></script>
+</body>
+</html>

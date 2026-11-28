@@ -1,0 +1,59 @@
+{
+  "name": "@shadojus/open-weather-stations",
+  "version": "1.0.0",
+  "description": "Zero-dependency global public weather & METAR station directory, live telemetry parsers, HTTP/OpenAPI server, CLI, MCP server, and Python SDK.",
+  "license": "MIT",
+  "type": "module",
+  "author": "Shadojus",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shadojus/open-weather-stations.git"
+  },
+  "homepage": "https://shadojus.github.io/open-weather-stations/",
+  "bugs": {
+    "url": "https://github.com/Shadojus/open-weather-stations/issues"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "open-weather-stations": "./src/cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./server": "./src/server.mjs",
+    "./mcp": "./src/mcp.mjs"
+  },
+  "files": [
+    "src/",
+    "data/",
+    "tools/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "node ./src/cli.mjs serve",
+    "mcp": "node ./src/cli.mjs --mcp",
+    "build:data": "node ./tools/build-data.mjs"
+  },
+  "keywords": [
+    "weather",
+    "metar",
+    "wmo",
+    "icao",
+    "noaa",
+    "dwd",
+    "geosphere",
+    "met-norway",
+    "meteoswiss",
+    "mcp",
+    "openapi",
+    "sqlite",
+    "zero-dependency"
+  ],
+  "dependencies": {}
+}
