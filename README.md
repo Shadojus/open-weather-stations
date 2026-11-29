@@ -6,7 +6,7 @@
 
 A zero-dependency directory of **publicly licensed weather & METAR stations** with a typed JS API, CLI, REST/OpenAPI server, MCP server for AI agents, and a Python client. Station metadata ships offline; live observations come straight from official public feeds and always fall back gracefully to a bundled sample.
 
-**Explorer:** <https://shadojus.github.io/open-weather-stations/> (interactive world map, wind compass, live METAR).
+**Live Tool:** <https://open-weather-stations.shadojus.com> (part of [shadojus.com/open](https://shadojus.com/open)) — interactive world map, wind compass, live METAR.
 
 - **Zero runtime dependencies** – Node ≥ 22.5 (`node:sqlite`, `node:http`, `node:test`), Python ≥ 3.9 stdlib only.
 - **Offline-first** – a curated catalog (`data/seed.json`, ~130 stations) is bundled; build an indexed SQLite DB on demand.

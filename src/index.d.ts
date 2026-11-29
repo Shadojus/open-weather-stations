@@ -79,6 +79,7 @@ export interface CreateWeatherStationsOptions {
   dbPath?: string;
   seedPath?: string;
   sourcesPath?: string;
+  world?: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -187,3 +188,4 @@ export declare function getLatestObservation(
 ): Promise<Observation | null>;
 
 export declare function listSources(): WeatherSource[];
+export declare function loadWorldStations(worldPath?: string): WeatherStation[];

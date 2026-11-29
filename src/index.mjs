@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -31,14 +32,50 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SEED_PATH = path.resolve(__dirname, "../data/seed.json");
+const DEFAULT_WORLD_GZ_PATH = path.resolve(__dirname, "./data/stations-world.json.gz");
 const DEFAULT_SOURCES_PATH = path.resolve(__dirname, "../data/SOURCES.json");
 const DEFAULT_DB_PATH = path.resolve(__dirname, "../data/stations.sqlite");
 
 let cachedDefaultClient = null;
+let cachedWorldStations = null;
 
 function loadJsonFile(filePath) {
   const raw = fs.readFileSync(filePath, "utf8");
   return JSON.parse(raw);
+}
+
+/**
+ * Loads the bundled global 8,800+ station registry (`src/data/stations-world.json.gz`),
+ * enriched with curated seed observations where available.
+ */
+export function loadWorldStations(worldPath = DEFAULT_WORLD_GZ_PATH) {
+  if (worldPath === DEFAULT_WORLD_GZ_PATH && cachedWorldStations) {
+    return cachedWorldStations.map((s) => structuredClone(s));
+  }
+  const seedDoc = loadJsonFile(DEFAULT_SEED_PATH);
+  const seedList = Array.isArray(seedDoc) ? seedDoc : seedDoc.stations ?? [];
+  const seedById = new Map(seedList.map((s) => [String(s.stationId).toUpperCase(), s]));
+  const doc = JSON.parse(zlib.gunzipSync(fs.readFileSync(worldPath)).toString("utf8"));
+  const stations = (doc.stations ?? []).map((row) => {
+    const [stationId, icaoId, wmoId, name, country, continent, lat, lon, elevationM, net] = row;
+    const hit = seedById.get(String(stationId).toUpperCase());
+    return {
+      stationId,
+      icaoId: icaoId || null,
+      wmoId: wmoId || null,
+      name,
+      country,
+      continent: continent || "",
+      lat,
+      lng: lon,
+      elevationM: elevationM ?? null,
+      network: net || "aviationweather-metar",
+      license: hit?.license ?? "Public Domain",
+      sampleObservation: hit?.sampleObservation ?? null
+    };
+  });
+  if (worldPath === DEFAULT_WORLD_GZ_PATH) cachedWorldStations = stations;
+  return stations.map((s) => structuredClone(s));
 }
 
 function scoreStationMatch(station, queryLower, tokens) {
@@ -98,7 +135,9 @@ export function createWeatherStations(options = {}) {
   let memoryStations = null;
   const ensureMemoryStations = () => {
     if (!memoryStations) {
-      if (sqliteStore) {
+      if (options.world && fs.existsSync(DEFAULT_WORLD_GZ_PATH)) {
+        memoryStations = loadWorldStations();
+      } else if (sqliteStore) {
         memoryStations = sqliteStore.getAllStations();
       } else {
         const seedDoc = loadJsonFile(options.seedPath ?? DEFAULT_SEED_PATH);
