@@ -90,6 +90,8 @@ export class RateLimiter {
     if (!bucket || bucket.resetAt <= t) {
       if (this.buckets.size >= this.maxKeys) this.prune(t);
       bucket = { count: 0, resetAt: t + this.windowMs };
+      // Re-insert so that map order equals expiry order, which prune() relies on.
+      this.buckets.delete(key);
       this.buckets.set(key, bucket);
     }
     bucket.count += 1;
@@ -104,13 +106,11 @@ export class RateLimiter {
     };
   }
 
+  /** Drops expired buckets and, at the hard cap, the oldest live ones. Never scans live buckets. */
   prune(t = this.now()) {
     for (const [k, b] of this.buckets) {
-      if (b.resetAt <= t) this.buckets.delete(k);
-    }
-    // Hard cap: evict oldest entries if everything is still live
-    while (this.buckets.size >= this.maxKeys) {
-      this.buckets.delete(this.buckets.keys().next().value);
+      if (b.resetAt > t && this.buckets.size < this.maxKeys) break;
+      this.buckets.delete(k);
     }
   }
 }
@@ -129,6 +129,12 @@ export class LiveCache {
     /** @type {Map<string, { expiresAt: number, promise: Promise<any> }>} */
     this.entries = new Map();
     this.active = 0;
+  }
+
+  /** @param {string} key */
+  has(key) {
+    const hit = this.entries.get(key);
+    return Boolean(hit && hit.expiresAt > this.now());
   }
 
   /**
@@ -303,6 +309,7 @@ export function buildOpenApiDocument(serverUrl = "http://localhost:8787") {
               content: { "application/json": { schema: { $ref: "#/components/schemas/Observation" } } }
             },
             404: errorResponse("Unknown station"),
+            429: errorResponse("Too many requests or live lookups"),
             503: errorResponse("Too many live lookups in progress")
           }
         }
@@ -467,13 +474,17 @@ function etagMatches(header, etag) {
  *   trustProxy?: boolean,
  *   publicUrl?: string,
  *   cacheMaxAgeSec?: number,
- *   liveCache?: LiveCache
+ *   liveCache?: LiveCache,
+ *   liveRateLimiter?: RateLimiter | null
  * }} [options]
  */
 export function createServer(options = {}) {
   const client = options.client ?? createWeatherStations();
   const limiter = options.rateLimiter === undefined ? new RateLimiter() : options.rateLimiter;
   const liveCache = options.liveCache ?? new LiveCache();
+  // Lookups that reach an upstream feed get their own, tighter budget per client.
+  const liveLimiter =
+    options.liveRateLimiter === undefined ? limiter && new RateLimiter({ limit: 30 }) : options.liveRateLimiter;
   const maxAge = options.cacheMaxAgeSec ?? 60;
   const baseHeaders = {
     "Access-Control-Allow-Origin": "*",
@@ -585,8 +596,16 @@ export function createServer(options = {}) {
 
       const liveRaw = (searchParams.get("live") ?? "").toLowerCase();
       const live = ["1", "true", "yes"].includes(liveRaw);
+      const liveKey = id.toUpperCase();
+      if (live && liveLimiter && !liveCache.has(liveKey)) {
+        const verdict = liveLimiter.consume(clientAddress(req));
+        if (!verdict.allowed) {
+          res.setHeader("Retry-After", String(verdict.retryAfterSec));
+          throw new HttpError(429, "rate_limited", "Too many live lookups");
+        }
+      }
       const lookup = live
-        ? liveCache.get(id.toUpperCase(), () => client.getLatestObservation(id, { live: true }))
+        ? liveCache.get(liveKey, () => client.getLatestObservation(id, { live: true }))
         : client.getLatestObservation(id, { live: false });
       if (!lookup) {
         res.setHeader("Retry-After", "5");

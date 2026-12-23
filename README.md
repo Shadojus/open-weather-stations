@@ -71,7 +71,7 @@ curl 'http://localhost:8787/v1/stations/near?lat=48.35&lng=11.79&radiusKm=50'
 | `GET /v1/stations/:id` | Station by id / ICAO / WMO |
 | `GET /v1/stations/:id/latest[?live=1]` | Latest observation (sample, or live with fallback) |
 
-Behaviour: CORS `*`, SHA-256 `ETag` with conditional `304`, `Cache-Control: public, max-age=60` (live responses `no-store`), per-client rate limiting (default 120 req/min; IPv6 clients share a budget per **/64**) with `429` + `Retry-After`, errors as `{ "error": { "code", "message" } }`. Binds to `127.0.0.1` by default; use `--host 0.0.0.0` (and `--trust-proxy` behind a reverse proxy) to expose it.
+Behaviour: CORS `*`, SHA-256 `ETag` with conditional `304`, `Cache-Control: public, max-age=60` (live responses `no-store`), per-client rate limiting (default 120 req/min, of which at most 30 uncached live lookups; IPv6 clients share a budget per **/64**) with `429` + `Retry-After`, errors as `{ "error": { "code", "message" } }`. Binds to `127.0.0.1` by default; use `--host 0.0.0.0` (and `--trust-proxy` behind a reverse proxy) to expose it.
 
 ### MCP (AI agents)
 

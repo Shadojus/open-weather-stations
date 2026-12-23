@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -249,6 +250,28 @@ def _map_cloud_pct_or_octas(val: Optional[float]) -> str:
     return "OVC"
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _iso_utc(value: Any) -> str:
+    """Normalize an upstream timestamp (UTC unless it carries an offset). Unparseable input becomes now."""
+    m = re.match(
+        r"^\s*(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2})?(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?\s*\Z",
+        str(value)[:64],
+        flags=re.IGNORECASE | re.ASCII,
+    )
+    if not m:
+        return _now_iso()
+    offset = (m.group(4) or "Z").upper()
+    offset = "+00:00" if offset == "Z" else offset if ":" in offset else offset[:3] + ":" + offset[3:]
+    try:
+        dt = datetime.fromisoformat(f"{m.group(1)}T{m.group(2) or '00:00'}{m.group(3) or ':00'}{offset}")
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return _now_iso()
+
+
 def _parse_dwd_datetime(date_str: str, time_str: str) -> str:
     dm = re.match(r"^(\d{2})\.(\d{2})\.(\d{2,4})$", (date_str or "").strip())
     tm = re.match(r"^(\d{2}):(\d{2})", (time_str or "").strip())
@@ -323,20 +346,20 @@ def parse_dwd_poi_csv(
         i_iso = idx_of("timestamp", "observed_at")
 
         if i_iso != -1 and i_iso < len(cols) and cols[i_iso]:
-            observed_at = cols[i_iso]
+            observed_at = _iso_utc(cols[i_iso])
         elif i_time != -1 and i_time < len(cols) and re.match(r"^\d{4}-\d{2}-\d{2}", cols[i_time]):
-            observed_at = cols[i_time]
+            observed_at = _iso_utc(cols[i_time])
         elif i_date != -1 and i_date < len(cols):
             observed_at = _parse_dwd_datetime(cols[i_date], cols[i_time] if i_time != -1 and i_time < len(cols) else "00:00")
         elif re.match(r"^\d{4}-\d{2}-\d{2}", cols[0]):
-            observed_at = cols[0]
+            observed_at = _iso_utc(cols[0])
         else:
             observed_at = _parse_dwd_datetime(cols[0], cols[1])
 
         i_station = idx_of("station", "station_id", "stations_id", "wmo_id")
         row_sid = (
             station_id
-            or (cols[i_station] if i_station != -1 and i_station < len(cols) and cols[i_station] else None)
+            or (_clean_text(cols[i_station], 64) if i_station != -1 and i_station < len(cols) and cols[i_station] else None)
             or (f"DWD-{inferred_wmo}" if inferred_wmo else "UNKNOWN")
         )
         is_gsa = idx_of("tl") != -1 or source == "geosphere-austria"
@@ -504,11 +527,19 @@ def _default_opener(url: str, timeout: float) -> bytes:
         },
     )
     opener = urllib.request.build_opener(_GuardedRedirects())
+    # The socket timeout only covers a single read, so a slowly dripping body needs its own deadline.
+    deadline = time.monotonic() + timeout
+    data = bytearray()
     with opener.open(req, timeout=timeout) as r:
-        data = r.read(MAX_RESPONSE_BYTES + 1)
-    if len(data) > MAX_RESPONSE_BYTES:
-        raise ValueError("upstream response exceeds the size limit")
-    return data
+        while True:
+            chunk = r.read1(65536)
+            if not chunk:
+                return bytes(data)
+            data += chunk
+            if len(data) > MAX_RESPONSE_BYTES:
+                raise ValueError("upstream response exceeds the size limit")
+            if time.monotonic() > deadline:
+                raise TimeoutError("upstream response exceeds the time limit")
 
 
 def _num(v: Any) -> Optional[float]:
@@ -728,8 +759,7 @@ class WeatherStations:
         if isinstance(ot, (int, float)):
             observed_at = datetime.fromtimestamp(ot, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         elif isinstance(m.get("reportTime"), str) and m["reportTime"].strip():
-            rt = m["reportTime"].strip().replace(" ", "T")
-            observed_at = rt if rt.endswith("Z") else rt + "Z"
+            observed_at = _iso_utc(m["reportTime"])
         else:
             observed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -818,7 +848,7 @@ class WeatherStations:
             cond = base_sym.replace("_", " ").title()
         return {
             "stationId": station_id,
-            "observedAt": entry.get("time") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "observedAt": _iso_utc(entry.get("time")),
             "source": "met-norway",
             "isLive": True,
             "fallback": False,
