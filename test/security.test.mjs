@@ -17,6 +17,50 @@ const redirect = (location) => new Response(null, { status: 302, headers: { loca
 const metar = (extra = {}) =>
   new Response(JSON.stringify([{ icaoId: "EDDM", temp: 9, dewp: 2, rawOb: "EDDM 281450Z 18010KT", ...extra }]));
 
+describe("per-client budgets", () => {
+  test("a full limiter evicts without scanning live buckets", () => {
+    let now = 0;
+    const rl = new RateLimiter({ limit: 1, windowMs: 100, maxKeys: 3, now: () => now });
+    for (const ip of ["1.1.1.1", "2.2.2.2", "3.3.3.3"]) rl.consume(ip);
+    now = 150;
+    rl.consume("1.1.1.1"); // renewed, must move behind the expired buckets
+    rl.consume("4.4.4.4");
+    assert.equal(rl.consume("1.1.1.1").allowed, false, "a renewed bucket survives pruning");
+    assert.ok(rl.buckets.size <= 3);
+
+    const big = new RateLimiter({ limit: 1, maxKeys: 10_000 });
+    const ip = (i) => `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`;
+    for (let i = 0; i < 10_000; i++) big.consume(ip(i));
+    let visited = 0;
+    const iterate = big.buckets[Symbol.iterator].bind(big.buckets);
+    big.buckets[Symbol.iterator] = function* () {
+      for (const entry of iterate()) {
+        visited += 1;
+        yield entry;
+      }
+    };
+    for (let i = 10_000; i < 10_100; i++) big.consume(ip(i));
+    assert.ok(visited <= 300, `visited ${visited} buckets for 100 new clients`);
+    assert.ok(big.buckets.size <= 10_000);
+  });
+
+  test("uncached live lookups have their own limit, cached ones stay free", async () => {
+    const client = createWeatherStations({ fetchImpl: async () => metar() });
+    const { server, url } = await startServer({ client, port: 0, liveRateLimiter: new RateLimiter({ limit: 2 }) });
+    try {
+      const status = async (id) => (await fetch(`${url}/v1/stations/${id}/latest?live=1`)).status;
+      assert.equal(await status("EDDM"), 200);
+      assert.equal(await status("EDDM"), 200);
+      assert.equal(await status("EDDF"), 200);
+      assert.equal(await status("EDDH"), 429);
+      assert.equal(await status("EDDM"), 200);
+      assert.equal((await fetch(`${url}/v1/stations/EDDH/latest`)).status, 200);
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe("outbound requests", () => {
   test("URLs with credentials, ports, other schemes or hosts are rejected", () => {
     for (const url of [

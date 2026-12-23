@@ -2,7 +2,10 @@ import json
 import os
 import sys
 import unittest
+import threading
+import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,10 +45,44 @@ class SecurityTest(unittest.TestCase):
 
     def test_response_size_limit(self):
         response = mock.MagicMock()
-        response.__enter__.return_value.read.side_effect = lambda n: b"x" * n
+        response.__enter__.return_value.read1.side_effect = lambda n: b"x" * n
         with mock.patch.object(urllib.request.OpenerDirector, "open", return_value=response):
             with self.assertRaises(ValueError):
                 c._default_opener(FEED, 1)
+
+    def test_dripping_response_hits_the_deadline(self):
+        class Drip(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                try:
+                    for _ in range(100):
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Drip)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            c._default_opener("http://127.0.0.1:%d/" % server.server_port, 0.4)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_timestamps_are_normalized(self):
+        self.assertEqual(c._iso_utc("2026-12-23 10:20"), "2026-12-23T10:20:00Z")
+        self.assertEqual(c._iso_utc("2026-12-23T10:20:30.123Z"), "2026-12-23T10:20:30Z")
+        self.assertEqual(c._iso_utc("2026-12-23T10:20+0200"), "2026-12-23T08:20:00Z")
+        for bad in (None, "", "\x1b[2J2026-12-23", "2026-12-23T10:20Z\x1b[2J", "2026-99-99", "0001-01-01T00:00+14:00"):
+            self.assertRegex(c._iso_utc(bad), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", msg=repr(bad))
+        payload = [{"rawOb": "EDDM", "reportTime": "\x1b[2J evil", "temp": 1, "dewp": 0}]
+        obs = WeatherStations(opener=lambda url, timeout: json.dumps(payload)).latest("EDDM", live=True)
+        self.assertNotIn("\x1b", obs["observedAt"])
 
     def test_upstream_text_is_cleaned(self):
         payload = [{"rawOb": "EDDM \x1b[2J 18010KT", "wxString": "\x1b[31m" + "y" * 500, "temp": 1, "dewp": 0}]
