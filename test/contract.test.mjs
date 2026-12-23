@@ -80,6 +80,18 @@ describe("package & data integrity", () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(docsPath, "utf8")), SEED);
   });
 
+  test("project page loads only its own files and never shows bundled samples as weather", () => {
+    const read = (name) => fs.readFileSync(path.join(ROOT, "docs", name), "utf8");
+    const html = read("index.html");
+    assert.match(html, /script-src 'self'; style-src 'self';/);
+    assert.match(html, /connect-src 'self' https:\/\/api\.open-meteo\.com;/);
+    assert.doesNotMatch(html, /<script(?![^>]*src=)|\son[a-z]+=|\sstyle=/i);
+    for (const js of [read("explorer.js"), read("map.js")]) {
+      assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|document\.write|sampleObservation/);
+    }
+    assert.ok(JSON.parse(read("land.json")).rings.length > 100);
+  });
+
   test("python bundled seed mirrors data/seed.json", () => {
     const pyPath = path.join(ROOT, "python", "shadojus_weather_stations", "data", "seed.json");
     if (!fs.existsSync(pyPath)) return;
@@ -232,7 +244,7 @@ describe("parsers & allowlist", () => {
     assert.equal(o.temperatureC, -3.4);
     assert.equal(o.dewpointC, -13.8);
     assert.equal(o.humidityPct, 44);
-    assert.ok(o.pressureHpa !== null && o.pressureHpa > 650 && o.pressureHpa < 750);
+    assert.equal(o.pressureHpa, null, "a missing reading stays null, never an estimate");
     assert.equal(o.windDirectionDeg, 170);
     assert.equal(o.windSpeedKmh, 5);
     assert.equal(o.windGustKmh, 9);

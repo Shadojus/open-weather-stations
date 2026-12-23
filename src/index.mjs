@@ -325,7 +325,6 @@ export function createWeatherStations(options = {}) {
       } else if (station.network === "dwd-cdc-poi" && station.wmoId) {
         const dwdObs = await fetchLiveDwdPoi(station.wmoId, {
           stationId: station.stationId,
-          elevationM: station.elevationM,
           fetchImpl,
           timeoutMs
         });

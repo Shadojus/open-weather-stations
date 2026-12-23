@@ -1,404 +1,262 @@
-(function () {
-  'use strict';
-  var NS = 'http://www.w3.org/2000/svg';
-  var $ = function (id) { return document.getElementById(id); };
-  function el(tag, attrs, kids, svg) {
-    var e = svg ? document.createElementNS(NS, tag) : document.createElement(tag);
-    for (var k in (attrs || {})) {
-      if (k === 'text') e.textContent = String(attrs[k]);
-      else e.setAttribute(k, String(attrs[k]));
+import { createMap } from "./map.js";
+
+const $ = (id) => document.getElementById(id);
+const T = {
+  en: {
+    skip: "Skip to search", title: "The weather right now, around the world",
+    lead: "Current values for 131 weather stations and airports. Pick a station on the map or search for one. Free, without sign-up.",
+    search: "Search station", searchPh: "Station, city or code, e.g. Oslo or EDDM", near: "Nearest to me", modes: "Map view",
+    temp: "Temperature", wind: "Wind", press: "Pressure", cloud: "Clouds", mapLabel: "World map",
+    mapHelp: "World map. Arrow keys move, plus and minus zoom, 0 shows the whole world. The table below lists the same stations.",
+    zin: "Zoom in", zout: "Zoom out", world: "Whole world", reload: "Refresh",
+    hintTouch: "Use two fingers to move the map", hintWheel: "Hold Ctrl and scroll to zoom the map", hintWheelMac: "Hold ⌘ and scroll to zoom the map",
+    loading: "Loading current values…", ok: (n, t) => `${n} stations · as of ${t}`, fail: "Current values are not available right now. Please try again in a moment.",
+    old: (t) => `Refresh failed. Showing values from ${t}.`, noList: "The station list could not be loaded. Please reload the page.",
+    none: "No station found.", locating: "Finding your location…", locFail: "Your location is not available. Please search for a station instead.", away: (km) => `${km} km from you`,
+    listTitle: "All stations", cStation: "Station", cCountry: "Country", cTemp: "Temperature", cWind: "Wind", cSky: "Sky", more: (n) => `Show all ${n} stations`,
+    dew: "Dew point", hum: "Humidity", gust: "Gusts", elev: "Elevation", codes: "Codes", net: "Official network",
+    from: (d) => `from ${d}`, calm: "calm", asof: (t) => `As of ${t} (your time)`, model: "Calculated by Open-Meteo weather models for this location, not read from the instrument. The library below fetches the official station reports.",
+    devTitle: "Use the data yourself", devLead: "The open source library fetches official station reports as a command line tool, web API, MCP server or Python package.", copy: "Copy", copied: "Copied.", copyFail: "Press Ctrl+C to copy.",
+    srcNote: "Values on this page are computed by weather models for the station's location. Your location, if you share it, never leaves your browser.", live: "Live version with station measurements", code: "Source code on GitHub",
+    dirs: ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"],
+    sky: { 0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Freezing fog", 51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle", 61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain", 71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains", 80: "Light showers", 81: "Showers", 82: "Heavy showers", 85: "Snow showers", 86: "Heavy snow showers", 95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Thunderstorm with hail" },
+  },
+  de: {
+    skip: "Zur Suche springen", title: "Das Wetter gerade jetzt, weltweit",
+    lead: "Aktuelle Werte für 131 Wetterstationen und Flughäfen. Wähle eine Station auf der Karte oder such nach ihr. Kostenlos und ohne Anmeldung.",
+    search: "Station suchen", searchPh: "Station, Stadt oder Kennung, z. B. Oslo oder EDDM", near: "In meiner Nähe", modes: "Kartenansicht",
+    temp: "Temperatur", wind: "Wind", press: "Luftdruck", cloud: "Wolken", mapLabel: "Weltkarte",
+    mapHelp: "Weltkarte. Pfeiltasten verschieben, Plus und Minus zoomen, 0 zeigt die ganze Welt. Die Tabelle darunter enthält dieselben Stationen.",
+    zin: "Hineinzoomen", zout: "Herauszoomen", world: "Ganze Welt", reload: "Aktualisieren",
+    hintTouch: "Karte mit zwei Fingern verschieben", hintWheel: "Strg halten und scrollen, um zu zoomen", hintWheelMac: "⌘ halten und scrollen, um zu zoomen",
+    loading: "Aktuelle Werte werden geladen…", ok: (n, t) => `${n} Stationen · Stand ${t} Uhr`, fail: "Aktuelle Werte sind gerade nicht verfügbar. Bitte versuch es gleich noch einmal.",
+    old: (t) => `Aktualisieren hat nicht geklappt. Angezeigt werden die Werte von ${t} Uhr.`, noList: "Die Stationsliste konnte nicht geladen werden. Bitte lade die Seite neu.",
+    none: "Keine Station gefunden.", locating: "Standort wird ermittelt…", locFail: "Dein Standort ist nicht verfügbar. Such bitte nach einer Station.", away: (km) => `${km} km von dir entfernt`,
+    listTitle: "Alle Stationen", cStation: "Station", cCountry: "Land", cTemp: "Temperatur", cWind: "Wind", cSky: "Himmel", more: (n) => `Alle ${n} Stationen zeigen`,
+    dew: "Taupunkt", hum: "Luftfeuchte", gust: "Böen", elev: "Höhe", codes: "Kennungen", net: "Offizielles Messnetz",
+    from: (d) => `aus ${d}`, calm: "windstill", asof: (t) => `Stand ${t} Uhr (deine Zeit)`, model: "Von den Wettermodellen von Open-Meteo für diesen Ort berechnet, nicht am Messgerät abgelesen. Die Bibliothek weiter unten holt die offiziellen Stationsmeldungen.",
+    devTitle: "Daten selbst nutzen", devLead: "Die offene Bibliothek holt die offiziellen Stationsmeldungen: als Kommandozeilenprogramm, Web-Schnittstelle, MCP-Server oder Python-Paket.", copy: "Kopieren", copied: "Kopiert.", copyFail: "Zum Kopieren Strg+C drücken.",
+    srcNote: "Die Werte auf dieser Seite berechnen Wettermodelle für den Ort der Station. Dein Standort verlässt deinen Browser nicht.", live: "Live-Fassung mit Messwerten der Stationen", code: "Quellcode auf GitHub",
+    dirs: ["Nord", "Nordost", "Ost", "Südost", "Süd", "Südwest", "West", "Nordwest"],
+    sky: { 0: "Klar", 1: "Überwiegend klar", 2: "Teils bewölkt", 3: "Bedeckt", 45: "Nebel", 48: "Gefrierender Nebel", 51: "Leichter Nieselregen", 53: "Nieselregen", 55: "Starker Nieselregen", 56: "Gefrierender Nieselregen", 57: "Gefrierender Nieselregen", 61: "Leichter Regen", 63: "Regen", 65: "Starker Regen", 66: "Gefrierender Regen", 67: "Gefrierender Regen", 71: "Leichter Schneefall", 73: "Schneefall", 75: "Starker Schneefall", 77: "Schneegriesel", 80: "Leichte Schauer", 81: "Schauer", 82: "Kräftige Schauer", 85: "Schneeschauer", 86: "Kräftige Schneeschauer", 95: "Gewitter", 96: "Gewitter mit Hagel", 99: "Gewitter mit Hagel" },
+  },
+};
+const param = new URLSearchParams(location.search);
+let lang = T[param.get("lang")] ? param.get("lang") : (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
+let t = T[lang], stations = [], values = new Map(), asOf = null, mode = "temp", selected = null, map, allRows = false, tab = 0, note = "loading";
+
+const fmt = (v, digits = 0) => (Number.isFinite(v) ? (Number(v.toFixed(digits)) + 0).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).replace("-", "−") : "—");
+const unit = (v, u, digits) => (Number.isFinite(v) ? `${fmt(v, digits)} ${u}` : "—");
+const clock = (d) => d.toLocaleTimeString(lang === "de" ? "de-DE" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+const country = (code) => { try { return new Intl.DisplayNames([lang], { type: "region" }).of(code) || code; } catch { return code; } };
+const plain = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const wind = (o) => (!o || !Number.isFinite(o.wind) ? "—" : o.wind < 1 ? t.calm : `${fmt(o.wind)} km/h${Number.isFinite(o.dir) ? ` ${t.from(t.dirs[Math.round(o.dir / 45) % 8])}` : ""}`);
+function node(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+
+/* ── Map colours ── */
+const RAMPS = {
+  temp: [[-30, 120, 70, 200], [-10, 60, 120, 225], [5, 60, 180, 215], [15, 90, 195, 120], [25, 240, 200, 70], [35, 235, 110, 60], [45, 205, 45, 60]],
+  wind: [[0, 70, 110, 140], [20, 80, 180, 200], [45, 240, 200, 70], [80, 230, 80, 70]],
+  press: [[975, 150, 90, 210], [1000, 80, 140, 225], [1013, 90, 190, 180], [1030, 240, 200, 70], [1045, 235, 120, 60]],
+  cloud: [[0, 245, 200, 80], [50, 160, 185, 205], [100, 110, 130, 150]],
+};
+function pinOf(st) {
+  const o = values.get(st.stationId);
+  const v = o && { temp: o.temp, wind: o.wind, press: o.press, cloud: o.cloud }[mode];
+  if (!Number.isFinite(v)) return null;
+  const ramp = RAMPS[mode];
+  let i = 0;
+  while (i < ramp.length - 2 && v > ramp[i + 1][0]) i += 1;
+  const a = ramp[i], b = ramp[i + 1], u = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0])));
+  const rgb = [1, 2, 3].map((k) => Math.round(a[k] + (b[k] - a[k]) * u));
+  const light = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 125;
+  return { text: fmt(v) + (mode === "temp" ? "°" : mode === "cloud" ? " %" : ""), color: `rgb(${rgb})`, ink: light ? "#08131f" : "#fff" };
+}
+
+/* ── Current values: one request for all stations ── */
+let busy = false;
+async function load() {
+  if (busy || !stations.length) return;
+  busy = true; $("reload").disabled = true; note = "loading"; renderStatus();
+  const list = (k) => stations.map((s) => s[k].toFixed(3)).join(",");
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${list("lat")}&longitude=${list("lng")}&current=temperature_2m,relative_humidity_2m,dew_point_2m,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,weather_code`;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+  try {
+    const r = await fetch(url, { signal: stop.signal, referrerPolicy: "no-referrer" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const all = await r.json();
+    if (!Array.isArray(all) || all.length !== stations.length) throw new Error("unexpected answer");
+    const next = new Map();
+    let newest = null;
+    all.forEach(({ current: c } = {}, i) => {
+      const time = c && new Date(`${c.time}Z`);
+      if (!c || !Number.isFinite(c.temperature_2m) || Number.isNaN(time.getTime())) return;
+      if (!newest || time > newest) newest = time;
+      next.set(stations[i].stationId, { time, temp: c.temperature_2m, dew: c.dew_point_2m, hum: c.relative_humidity_2m, press: c.pressure_msl, wind: c.wind_speed_10m, dir: c.wind_direction_10m, gust: c.wind_gusts_10m, cloud: c.cloud_cover, code: c.weather_code });
+    });
+    if (!next.size) throw new Error("no values");
+    values = next; asOf = newest; note = "ok";
+  } catch { note = asOf ? "old" : "fail"; } finally { clearTimeout(timer); busy = false; $("reload").disabled = false; }
+  render();
+}
+
+/* ── Views ── */
+function renderStatus() {
+  $("status").textContent = note === "ok" ? t.ok(values.size, clock(asOf)) : note === "old" ? t.old(clock(asOf)) : t[note] || note;
+}
+function renderNow() {
+  const s = selected, box = $("now");
+  box.hidden = !s;
+  if (!s) return;
+  const o = values.get(s.stationId);
+  const dl = node("dl");
+  for (const [k, v] of [[t.wind, wind(o)], [t.gust, unit(o?.gust, "km/h")], [t.hum, unit(o?.hum, "%")], [t.dew, unit(o?.dew, "°C", 1)], [t.press, unit(o?.press, "hPa")], [t.cloud, unit(o?.cloud, "%")], [t.elev, unit(s.elevationM, "m")], [t.codes, [s.icaoId, s.wmoId && `WMO ${s.wmoId}`].filter(Boolean).join(" · ") || s.stationId], [t.net, `${s.network} (${s.license})`]]) dl.append(node("div", {}, node("dt", { textContent: k }), node("dd", { textContent: v })));
+  box.replaceChildren(
+    node("div", { className: "now" },
+      node("div", {}, node("h2", { textContent: s.name }), node("p", { className: "muted", textContent: [country(s.country), Number.isFinite(s.away) ? t.away(fmt(s.away)) : ""].filter(Boolean).join(" · ") })),
+      node("div", {}, node("div", { className: "big", textContent: unit(o?.temp, "°C", 1) }), node("p", { className: "muted", textContent: t.sky[o?.code] || "" }))),
+    dl,
+    node("p", { className: "muted", textContent: o ? `${t.asof(clock(o.time))}. ${t.model}` : note === "loading" ? t.loading : t.fail }));
+}
+function renderRows() {
+  const list = allRows ? stations : stations.slice(0, 12);
+  $("rows").replaceChildren(...list.map((s) => {
+    const o = values.get(s.stationId), b = node("button", { type: "button", textContent: s.name });
+    b.addEventListener("click", () => { select(s, true); $("now").scrollIntoView({ block: "center" }); });
+    const cell = (text, className = "") => node("td", { textContent: text, className });
+    return node("tr", { className: s === selected ? "on" : "" }, node("td", {}, b), cell(country(s.country)), cell(unit(o?.temp, "°C", 1), "n"), cell(unit(o?.wind, "km/h"), "n"), cell(t.sky[o?.code] || "—"));
+  }));
+  $("more").hidden = allRows || stations.length <= 12;
+  $("more").textContent = t.more(stations.length);
+}
+function renderModes() {
+  $("modes").replaceChildren(...["temp", "wind", "press", "cloud"].map((id) => {
+    const b = node("button", { type: "button", textContent: `${t[id]}${{ temp: " (°C)", wind: " (km/h)", press: " (hPa)", cloud: "" }[id]}` });
+    b.setAttribute("aria-pressed", String(id === mode));
+    b.addEventListener("click", () => { mode = id; renderModes(); $("modes").children[["temp", "wind", "press", "cloud"].indexOf(id)].focus(); map?.redraw(); });
+    return b;
+  }));
+}
+function render() { renderStatus(); renderNow(); renderRows(); map?.redraw(); }
+function select(s, fly) {
+  if (selected && selected !== s) delete selected.away;
+  selected = s; map?.setSelected(s);
+  if (fly) map?.show(s);
+  const u = new URL(location.href); u.searchParams.set("station", s.stationId); history.replaceState(null, "", u);
+  renderNow(); renderRows(); renderCode();
+}
+
+/* ── Search ── */
+let found = [], active = -1;
+function closeHits() { $("hits").hidden = true; $("q").setAttribute("aria-expanded", "false"); $("q").removeAttribute("aria-activedescendant"); active = -1; }
+function search() {
+  const q = plain($("q").value.trim());
+  if (!q) { found = []; closeHits(); return; }
+  const rank = (s) => { const ids = [s.icaoId, s.wmoId, s.stationId].map(plain), n = plain(s.name); return ids.includes(q) ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : plain(country(s.country)).startsWith(q) ? 3 : 9; };
+  found = stations.map((s) => [rank(s), s]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, s]) => s);
+  active = found.length ? 0 : -1;
+  $("hits").replaceChildren(...(found.length ? found.map((s, i) => {
+    const li = node("li", { id: `hit-${i}` }, `${s.name} `, node("small", { textContent: country(s.country) }));
+    li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === active));
+    li.addEventListener("pointerdown", (e) => e.preventDefault());
+    li.addEventListener("click", () => pick(i));
+    return li;
+  }) : [node("li", { textContent: t.none })]));
+  $("hits").hidden = false; $("q").setAttribute("aria-expanded", "true");
+  if (found.length) $("q").setAttribute("aria-activedescendant", "hit-0");
+}
+function pick(i) { const s = found[i]; if (!s) return; $("q").value = s.name; closeHits(); select(s, true); }
+function wireSearch() {
+  $("q").addEventListener("input", search);
+  $("q").addEventListener("focus", () => { if ($("q").value) $("q").select(); });
+  $("q").addEventListener("blur", closeHits);
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeHits();
+    else if (e.key === "Enter") { e.preventDefault(); if ($("hits").hidden) search(); pick(Math.max(0, active)); }
+    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && found.length && !$("hits").hidden) {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+      [...$("hits").children].forEach((li, i) => { li.setAttribute("aria-selected", String(i === active)); if (i === active) li.scrollIntoView({ block: "nearest" }); });
+      $("q").setAttribute("aria-activedescendant", `hit-${active}`);
     }
-    (kids || []).forEach(function (c) { e.appendChild(c); });
-    return e;
-  }
-  function S(tag, attrs, kids) { return el(tag, attrs, kids, true); }
-  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
-  function num(v, u, d) {
-    return (typeof v === 'number' && isFinite(v)) ? (d != null ? v.toFixed(d) : String(v)) + (u || '') : '—';
-  }
+  });
+}
+function nearest() {
+  const back = note;
+  const say = (text) => { $("status").textContent = text; };
+  if (!navigator.geolocation) { say(t.locFail); return; }
+  say(t.locating);
+  navigator.geolocation.getCurrentPosition(({ coords: c }) => {
+    const rad = Math.PI / 180;
+    const km = (s) => 12742 * Math.asin(Math.min(1, Math.sqrt(Math.sin((s.lat - c.latitude) * rad / 2) ** 2 + Math.cos(c.latitude * rad) * Math.cos(s.lat * rad) * Math.sin((s.lng - c.longitude) * rad / 2) ** 2)));
+    const best = stations.reduce((a, s) => (!a || km(s) < km(a) ? s : a), null);
+    note = back === "loading" && !busy ? "ok" : note; renderStatus();
+    if (best) { select(best, true); best.away = km(best); renderNow(); }
+  }, () => say(t.locFail), { timeout: 12000, maximumAge: 600000 });
+}
 
-  var stations = [], filtered = [], selected = null, liveObs = {};
-  var markers = {};
-  var map = $('map');
-  var VB = { x: 0, y: 0, w: 360, h: 180 };
-  var gMarks;
+/* ── Developer snippets ── */
+const TABS = [
+  ["CLI", (a, b) => `git clone https://github.com/Shadojus/open-weather-stations\ncd open-weather-stations\nnode src/cli.mjs near ${a} ${b} --radius 50`],
+  ["Web API", (a, b) => `curl "http://localhost:8787/v1/stations/near?lat=${a}&lng=${b}&radiusKm=50"`],
+  ["MCP", () => JSON.stringify({ mcpServers: { "weather-stations": { command: "node", args: ["/path/to/open-weather-stations/src/cli.mjs", "--mcp"] } } }, null, 2)],
+  ["Python", (a, b) => `pip install "git+https://github.com/Shadojus/open-weather-stations#subdirectory=python"\n\nfrom shadojus_weather_stations import WeatherStations\nws = WeatherStations()\nws.near(${a}, ${b}, radius_km=50)`],
+];
+function renderCode() {
+  const s = selected || { lat: 48.35, lng: 11.79 };
+  $("code").textContent = TABS[tab][1](s.lat.toFixed(2), s.lng.toFixed(2));
+  [...$("tabs").children].forEach((b, i) => { b.setAttribute("aria-selected", String(i === tab)); b.tabIndex = i === tab ? 0 : -1; });
+}
+function wireCode() {
+  TABS.forEach(([name], i) => {
+    const b = node("button", { type: "button", textContent: name });
+    b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "panel");
+    b.addEventListener("click", () => { tab = i; renderCode(); });
+    b.addEventListener("keydown", (e) => { const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? TABS.length - 1 : 0; if (d) { tab = (tab + d) % TABS.length; renderCode(); $("tabs").children[tab].focus(); } });
+    $("tabs").append(b);
+  });
+  $("copy").addEventListener("click", async () => {
+    let done = true;
+    try { await navigator.clipboard.writeText($("code").textContent); } catch { done = false; getSelection().selectAllChildren($("code")); }
+    $("copied").textContent = done ? t.copied : t.copyFail; setTimeout(() => { $("copied").textContent = ""; }, 2500);
+  });
+}
 
-  // Coarse continent outlines [lng,lat]
-  var LAND = [
-    [[-168,66],[-162,70],[-141,70],[-125,70],[-95,72],[-82,68],[-62,60],[-56,52],[-66,45],[-71,41],[-76,35],[-81,31],[-80,25],[-83,29],[-90,29],[-97,26],[-97,21],[-90,21],[-87,21],[-83,10],[-78,8],[-85,11],[-92,15],[-105,20],[-110,24],[-113,31],[-117,32],[-124,40],[-124,48],[-135,58],[-150,60],[-165,55],[-158,58],[-166,62]],
-    [[-78,8],[-72,12],[-62,10],[-52,5],[-35,-5],[-39,-15],[-48,-26],[-58,-35],[-65,-42],[-68,-52],[-74,-50],[-73,-37],[-71,-18],[-81,-6],[-80,0],[-77,4]],
-    [[-10,36],[-9,43],[-2,44],[-4,48],[2,51],[8,54],[10,57],[12,55],[20,55],[24,60],[30,60],[28,70],[18,70],[5,62],[8,58],[14,66],[24,66],[30,70],[40,68],[40,56],[30,46],[28,41],[24,38],[18,40],[12,44],[16,38],[8,44],[3,43]],
-    [[-17,21],[-10,30],[-6,36],[10,37],[11,33],[20,31],[32,31],[35,28],[43,12],[51,12],[40,-3],[40,-15],[33,-26],[20,-35],[14,-22],[12,-6],[9,4],[-8,4],[-17,14]],
-    [[28,41],[36,37],[35,31],[43,13],[52,16],[58,22],[56,26],[48,30],[56,25],[62,25],[70,21],[77,8],[80,15],[88,22],[92,20],[98,10],[104,1],[108,12],[109,21],[122,30],[122,40],[130,43],[142,52],[160,60],[180,66],[180,69],[140,72],[110,77],[80,73],[60,69],[68,60],[50,50],[40,45]],
-    [[114,-22],[122,-18],[131,-12],[137,-12],[142,-11],[146,-19],[153,-26],[150,-37],[141,-38],[130,-32],[115,-34]],
-    [[-55,60],[-45,60],[-20,70],[-18,80],[-60,82],[-70,77],[-58,70]],
-    [[130,31],[135,34],[141,38],[142,44],[137,37]],
-    [[-6,50],[2,52],[-2,58],[-5,58]]
-  ];
+/* ── Language, start ── */
+function applyLang() {
+  t = T[lang]; document.documentElement.lang = lang;
+  for (const e of document.querySelectorAll("[data-t]")) e.textContent = t[e.dataset.t];
+  for (const e of document.querySelectorAll("[data-al]")) e.setAttribute("aria-label", t[e.dataset.al]);
+  for (const e of document.querySelectorAll("[data-ph]")) e.placeholder = t[e.dataset.ph];
+  for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
+  document.title = `${t.title} · Open Weather Stations`;
+  renderModes(); render();
+}
+let hintTimer = 0;
+function hint(kind) {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  $("hint").textContent = kind === "touch" ? t.hintTouch : mac ? t.hintWheelMac : t.hintWheel;
+  $("hint").classList.add("on"); clearTimeout(hintTimer); hintTimer = setTimeout(() => $("hint").classList.remove("on"), 1200);
+}
 
-  function px(lng) { return lng + 180; }
-  function py(lat) { return 90 - lat; }
+map = createMap($("map"), { pinOf, onSelect: (s) => select(s, false), onGestureHint: hint });
+$("zin").addEventListener("click", () => map.zoomAt(1.8));
+$("zout").addEventListener("click", () => map.zoomAt(1 / 1.8));
+$("zreset").addEventListener("click", () => map.reset());
+$("reload").addEventListener("click", load);
+$("near").addEventListener("click", nearest);
+$("more").addEventListener("click", () => { allRows = true; renderRows(); });
+for (const b of document.querySelectorAll("[data-lang]")) b.addEventListener("click", () => { lang = b.dataset.lang; const u = new URL(location.href); u.searchParams.set("lang", lang); history.replaceState(null, "", u); applyLang(); });
+wireSearch(); wireCode(); applyLang(); renderCode();
 
-  function buildBase() {
-    clear(map);
-    var g = S('g');
-    for (var lo = -180; lo <= 180; lo += 30) g.appendChild(S('line', { 'class': 'grat', x1: px(lo), x2: px(lo), y1: 0, y2: 180 }));
-    for (var la = -90; la <= 90; la += 30) g.appendChild(S('line', { 'class': 'grat' + (la === 0 ? ' eq' : ''), x1: 0, x2: 360, y1: py(la), y2: py(la) }));
-    LAND.forEach(function (poly) {
-      g.appendChild(S('polygon', { 'class': 'land', points: poly.map(function (p) { return px(p[0]) + ',' + py(p[1]); }).join(' ') }));
-    });
-    map.appendChild(g);
-    gMarks = S('g');
-    map.appendChild(gMarks);
-  }
-
-  function markerR() { return Math.max(0.5, 1.6 * VB.w / 360 + 0.4 * (VB.w / 360 < 0.3 ? 0 : 0)); }
-
-  function drawMarkers() {
-    clear(gMarks); markers = {};
-    var r = markerR();
-    filtered.forEach(function (s) {
-      var c = S('circle', {
-        'class': 'mk' + (selected && selected.stationId === s.stationId ? ' sel' : ''),
-        cx: px(s.lng), cy: py(s.lat), r: r, tabindex: 0, role: 'button',
-        'aria-label': s.name + ', ' + s.country + ' (' + (s.icaoId || s.stationId) + ')'
-      });
-      c.addEventListener('click', function (e) { e.stopPropagation(); select(s, true); });
-      c.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(s, true); } });
-      c.addEventListener('mouseenter', function (e) { showTip(s, e); });
-      c.addEventListener('mousemove', function (e) { showTip(s, e); });
-      c.addEventListener('mouseleave', hideTip);
-      c.addEventListener('focus', function () { var b = c.getBoundingClientRect(), w = $('map').parentNode.getBoundingClientRect(); showTip(s, { clientX: b.left + b.width / 2, clientY: b.top }); });
-      c.addEventListener('blur', hideTip);
-      markers[s.stationId] = c;
-      gMarks.appendChild(c);
-    });
-    if (selected && markers[selected.stationId]) {
-      gMarks.appendChild(S('circle', { 'class': 'ring', cx: px(selected.lng), cy: py(selected.lat), r: r * 2.6 }));
-    }
-  }
-
-  function showTip(s, e) {
-    var t = $('tip'), wrap = t.parentNode.getBoundingClientRect();
-    t.textContent = (s.icaoId || s.stationId) + ' · ' + s.name;
-    t.hidden = false;
-    t.style.left = Math.min(e.clientX - wrap.left + 12, wrap.width - 20) + 'px';
-    t.style.top = (e.clientY - wrap.top - 30) + 'px';
-  }
-  function hideTip() { $('tip').hidden = true; }
-
-  function setVB() { map.setAttribute('viewBox', VB.x + ' ' + VB.y + ' ' + VB.w + ' ' + VB.h); }
-  function zoom(f, cx, cy) {
-    var nw = Math.min(360, Math.max(6, VB.w * f)), k = nw / VB.w;
-    cx = cx == null ? VB.x + VB.w / 2 : cx; cy = cy == null ? VB.y + VB.h / 2 : cy;
-    VB.x = cx - (cx - VB.x) * k; VB.y = cy - (cy - VB.y) * k; VB.w = nw; VB.h = nw / 2;
-    clampVB(); setVB(); drawMarkers();
-  }
-  function clampVB() {
-    VB.x = Math.max(0, Math.min(360 - VB.w, VB.x));
-    VB.y = Math.max(0, Math.min(180 - VB.h, VB.y));
-  }
-  function toSvg(e) {
-    var r = map.getBoundingClientRect(), sc = Math.min(r.width / VB.w, r.height / VB.h);
-    var ox = (r.width - VB.w * sc) / 2, oy = (r.height - VB.h * sc) / 2;
-    return { x: VB.x + (e.clientX - r.left - ox) / sc, y: VB.y + (e.clientY - r.top - oy) / sc, sc: sc };
-  }
-  function initPan() {
-    var drag = null;
-    map.addEventListener('wheel', function (e) { e.preventDefault(); var p = toSvg(e); zoom(e.deltaY < 0 ? 0.8 : 1.25, p.x, p.y); }, { passive: false });
-    map.addEventListener('pointerdown', function (e) {
-      if (e.target.classList && e.target.classList.contains('mk')) return;
-      drag = { sx: e.clientX, sy: e.clientY, vx: VB.x, vy: VB.y, sc: toSvg(e).sc };
-      try { map.setPointerCapture(e.pointerId); } catch (x) { }
-    });
-    map.addEventListener('pointermove', function (e) {
-      if (!drag) return;
-      VB.x = drag.vx - (e.clientX - drag.sx) / drag.sc; VB.y = drag.vy - (e.clientY - drag.sy) / drag.sc;
-      clampVB(); setVB();
-    });
-    function end() { drag = null; }
-    map.addEventListener('pointerup', end); map.addEventListener('pointercancel', end);
-    $('zin').onclick = function () { zoom(0.6); };
-    $('zout').onclick = function () { zoom(1.6); };
-    $('zreset').onclick = function () { VB = { x: 0, y: 0, w: 360, h: 180 }; setVB(); drawMarkers(); };
-  }
-
-  // ---- filters & list
-  function fillSelect(sel, vals, all) {
-    clear(sel);
-    sel.appendChild(el('option', { value: '', text: all }));
-    vals.forEach(function (v) { sel.appendChild(el('option', { value: v, text: v })); });
-  }
-  function uniq(key) {
-    var m = {}; stations.forEach(function (s) { if (s[key]) m[s[key]] = 1; });
-    return Object.keys(m).sort();
-  }
-  function applyFilters() {
-    var q = $('q').value.trim().toLowerCase(), c = $('fc').value, n = $('fn').value;
-    filtered = stations.filter(function (s) {
-      if (c && s.country !== c) return false;
-      if (n && s.network !== n) return false;
-      if (!q) return true;
-      return [s.name, s.icaoId, s.stationId, s.wmoId, s.country].some(function (v) { return v && String(v).toLowerCase().indexOf(q) >= 0; });
-    });
-    $('status').textContent = filtered.length + ' of ' + stations.length + ' stations shown';
-    renderList(); drawMarkers();
-  }
-  function renderList() {
-    var ul = $('list'); clear(ul);
-    filtered.slice(0, 300).forEach(function (s) {
-      var b = el('button', { type: 'button' }, [
-        el('span', { 'class': 'ic', text: s.icaoId || s.stationId }),
-        el('span', { 'class': 'nm', text: s.name }),
-        el('span', { 'class': 'cc', text: s.country })
-      ]);
-      if (selected && selected.stationId === s.stationId) b.setAttribute('aria-current', 'true');
-      b.addEventListener('click', function () { select(s, false); });
-      ul.appendChild(el('li', {}, [b]));
-    });
-  }
-
-  // ---- inspector
-  function compass(deg, label) {
-    var svg = S('svg', { 'class': 'compass', viewBox: '-60 -60 120 120', role: 'img', 'aria-label': 'Wind from ' + num(deg, '°') + ', ' + label });
-    svg.appendChild(S('circle', { r: 50, fill: 'rgba(0,0,0,.4)', stroke: '#00F0FF', 'stroke-opacity': .4 }));
-    for (var a = 0; a < 360; a += 30) {
-      svg.appendChild(S('line', { x1: 0, y1: -50, x2: 0, y2: a % 90 ? -46 : -42, stroke: '#00F0FF', 'stroke-opacity': .6, transform: 'rotate(' + a + ')' }));
-    }
-    [['N', 0, -33], ['E', 33, 3], ['S', 0, 38], ['W', -33, 3]].forEach(function (d) { svg.appendChild(S('text', { x: d[1], y: d[2], text: d[0] })); });
-    var g = S('g', { 'class': 'needle', transform: 'rotate(' + (typeof deg === 'number' ? deg + 180 : 0) + ')' });
-    // points toward where wind blows to (from-direction + 180)
-    if (typeof deg === 'number') {
-      g.appendChild(S('polygon', { points: '0,-38 6,0 0,-6 -6,0', fill: '#10B981' }));
-      g.appendChild(S('line', { x1: 0, y1: 0, x2: 0, y2: 28, stroke: '#00F0FF', 'stroke-width': 1.5 }));
-    }
-    svg.appendChild(g);
-    svg.appendChild(S('circle', { r: 3, fill: '#00F0FF' }));
-    svg.appendChild(S('text', { x: 0, y: 56, text: label, style: 'fill:#d6e4ea;font-size:8px' }));
-    return svg;
-  }
-
-  function mapWmoCode(code, cloudPct) {
-    var wmo = {
-      0: 'Clear', 1: 'Fair', 2: 'Partly Cloudy', 3: 'Overcast',
-      45: 'Fog', 48: 'Freezing Fog',
-      51: 'Light Drizzle', 53: 'Drizzle', 55: 'Heavy Drizzle',
-      61: 'Light Rain', 63: 'Rain', 65: 'Heavy Rain',
-      66: 'Light Freezing Rain', 67: 'Freezing Rain',
-      71: 'Light Snow', 73: 'Snow', 75: 'Heavy Snow', 77: 'Snow Grains',
-      80: 'Light Rain Showers', 81: 'Rain Showers', 82: 'Heavy Rain Showers',
-      85: 'Snow Showers', 86: 'Heavy Snow Showers',
-      95: 'Thunderstorm', 96: 'Thunderstorm with Hail', 99: 'Heavy Thunderstorm'
-    };
-    if (typeof code === 'number' && wmo[code]) return wmo[code];
-    if (typeof cloudPct === 'number') {
-      if (cloudPct <= 5) return 'Clear';
-      if (cloudPct <= 25) return 'Fair';
-      if (cloudPct <= 55) return 'Partly Cloudy';
-      if (cloudPct <= 87) return 'Mostly Cloudy';
-      return 'Overcast';
-    }
-    return 'Live Telemetry';
-  }
-
-  function mapCloudPct(pct) {
-    if (typeof pct !== 'number' || !isFinite(pct)) return null;
-    if (pct <= 5) return 'CLR';
-    if (pct <= 25) return 'FEW';
-    if (pct <= 55) return 'SCT';
-    if (pct <= 87) return 'BKN';
-    return 'OVC';
-  }
-
-  function renderInspector(s, obs, mode, note) {
-    var box = $('inspector'); clear(box);
-    var o = obs || {};
-    var badge = el('span', { 'class': 'badge ' + (mode === 'live' ? 'live' : 'off'), text: mode === 'live' ? 'LIVE TELEMETRY' : (mode === 'offline' ? 'OFFLINE · SAMPLE' : 'SAMPLE') });
-    var btn = el('button', { type: 'button', id: 'fetchLive', text: 'Fetch Live' });
-    btn.addEventListener('click', function () { fetchLive(s, btn); });
-    box.appendChild(el('div', { 'class': 'ihead' }, [
-      el('div', {}, [
-        el('h2', { text: s.name }),
-        el('p', { 'class': 'muted', text: [s.icaoId, s.wmoId && ('WMO ' + s.wmoId), s.country, s.continent, num(s.lat, '', 3) + ', ' + num(s.lng, '', 3), num(s.elevationM, ' m')].filter(Boolean).join(' · ') })
-      ]),
-      el('div', {}, [badge, document.createTextNode(' '), btn])
-    ]));
-    var speed = typeof o.windSpeedKt === 'number' ? o.windSpeedKt + ' kt' : (typeof o.windSpeedKmh === 'number' ? o.windSpeedKmh + ' km/h' : 'calm/—');
-    var items = [
-      ['Temperature', num(o.temperatureC, ' °C')], ['Dew point', num(o.dewpointC, ' °C')],
-      ['Humidity', num(o.humidityPct, ' %')], ['Pressure', num(o.pressureHpa, ' hPa')],
-      ['Wind', speed + (typeof o.windDirectionDeg === 'number' ? ' @ ' + o.windDirectionDeg + '°' : '')],
-      ['Gust', num(o.windGustKmh, ' km/h')], ['Visibility', num(o.visibilityM, ' m')],
-      ['Clouds', o.cloudCover || '—'], ['Condition', o.condition || '—'],
-      ['Observed', o.observedAt || '—'], ['Network', s.network || '—'], ['License', s.license || '—']
-    ];
-    var dl = el('dl', { 'class': 'rd' });
-    items.forEach(function (it) { dl.appendChild(el('div', {}, [el('dt', { text: it[0] }), el('dd', { text: it[1] })])); });
-    box.appendChild(el('div', { 'class': 'igrid' }, [compass(o.windDirectionDeg, speed), dl]));
-    if (s.sensors && s.sensors.length) box.appendChild(el('p', { 'class': 'muted', text: 'Sensors: ' + s.sensors.join(', ') }));
-    if (note) box.appendChild(el('p', { 'class': 'muted', text: note }));
-    if (o.rawMetar) box.appendChild(el('pre', { 'class': 'raw', text: o.rawMetar }));
-  }
-
-  function select(s, scroll) {
-    selected = s;
-    var live = liveObs[s.stationId];
-    renderInspector(s, live || s.sampleObservation, live ? 'live' : 'sample');
-    renderList(); drawMarkers();
-    if (scroll) {
-      var cur = $('list').querySelector('[aria-current]');
-      if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
-    }
-    updateSnippets();
-  }
-
-  function fetchLive(s, btn) {
-    var id = s.icaoId || s.stationId;
-    var isBrowserHttp = typeof location !== 'undefined' && (location.protocol === 'https:' || location.protocol === 'http:');
-    btn.disabled = true; btn.textContent = 'Fetching…';
-    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 15000);
-
-    if (isBrowserHttp) {
-      var omUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(s.lat) +
-        '&longitude=' + encodeURIComponent(s.lng) +
-        '&current=temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,weather_code';
-      var pOm;
-      try {
-        pOm = fetch(omUrl, ctl ? { signal: ctl.signal } : {});
-      } catch (e) { pOm = Promise.reject(e); }
-      pOm.then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function (data) {
-          clearTimeout(timer);
-          var cur = data && data.current;
-          if (!cur) throw new Error('no current observation');
-          var kmh = typeof cur.wind_speed_10m === 'number' ? Math.round(cur.wind_speed_10m * 10) / 10 : null;
-          var kt = kmh !== null ? Math.round((kmh / 1.852) * 10) / 10 : null;
-          var rawTime = cur.time ? (cur.time.indexOf('Z') >= 0 ? cur.time : cur.time + 'Z') : new Date().toISOString();
-          var obs = {
-            observedAt: rawTime,
-            temperatureC: typeof cur.temperature_2m === 'number' ? cur.temperature_2m : null,
-            dewpointC: typeof cur.dew_point_2m === 'number' ? cur.dew_point_2m : null,
-            humidityPct: typeof cur.relative_humidity_2m === 'number' ? Math.round(cur.relative_humidity_2m) : null,
-            pressureHpa: typeof cur.surface_pressure === 'number' ? cur.surface_pressure : null,
-            windDirectionDeg: typeof cur.wind_direction_10m === 'number' ? Math.round(cur.wind_direction_10m) : null,
-            windSpeedKt: kt,
-            windSpeedKmh: kmh,
-            windGustKmh: typeof cur.wind_gusts_10m === 'number' ? Math.round(cur.wind_gusts_10m * 10) / 10 : null,
-            visibilityM: null,
-            cloudCover: mapCloudPct(cur.cloud_cover),
-            condition: mapWmoCode(cur.weather_code, cur.cloud_cover),
-            rawMetar: null
-          };
-          liveObs[s.stationId] = obs;
-          if (selected === s) renderInspector(s, obs, 'live', 'Live current observation via Open-Meteo (CORS-enabled).');
-        })
-        .catch(function (err) {
-          clearTimeout(timer);
-          if (selected === s) renderInspector(s, s.sampleObservation, 'offline', 'Live fetch failed (' + (err && err.name === 'AbortError' ? 'timeout' : (err && err.message) || 'network') + '); showing bundled sample.');
-        });
-      return;
-    }
-
-    var p;
-    try {
-      p = fetch('https://aviationweather.gov/api/data/metar?ids=' + encodeURIComponent(id) + '&format=json', ctl ? { signal: ctl.signal } : {});
-    } catch (e) { p = Promise.reject(e); }
-    p.then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (arr) {
-        clearTimeout(timer);
-        if (!Array.isArray(arr) || !arr.length) throw new Error('no data');
-        var m = arr[0], kt = m.wspd;
-        var visM = null;
-        if (m.visib != null) {
-          var vs = String(m.visib).trim().replace(/\+$/, '').replace(/SM$/i, '');
-          var vn = parseFloat(vs);
-          if (isFinite(vn)) visM = vn <= 50 ? Math.round(vn * 1609.34) : Math.round(vn);
-        }
-        var obs = {
-          observedAt: m.reportTime || (m.obsTime ? new Date(m.obsTime * 1000).toISOString() : null),
-          temperatureC: m.temp, dewpointC: m.dewp, humidityPct: null,
-          pressureHpa: m.altim, windDirectionDeg: typeof m.wdir === 'number' ? m.wdir : null,
-          windSpeedKt: kt, windSpeedKmh: typeof kt === 'number' ? Math.round(kt * 1.852 * 10) / 10 : null,
-          windGustKmh: typeof m.wgst === 'number' ? Math.round(m.wgst * 1.852 * 10) / 10 : null,
-          visibilityM: visM,
-          cloudCover: m.cover || (m.clouds && m.clouds[0] && m.clouds[0].cover) || null,
-          condition: m.wxString || null, rawMetar: m.rawOb
-        };
-        if (typeof m.temp === 'number' && typeof m.dewp === 'number') {
-          obs.humidityPct = Math.round(100 * Math.exp((17.625 * m.dewp) / (243.04 + m.dewp) - (17.625 * m.temp) / (243.04 + m.temp)));
-        }
-        liveObs[s.stationId] = obs;
-        if (selected === s) renderInspector(s, obs, 'live');
-      })
-      .catch(function (err) {
-        clearTimeout(timer);
-        if (selected === s) renderInspector(s, s.sampleObservation, 'offline', 'Live fetch failed (' + (err && err.name === 'AbortError' ? 'timeout' : (err && err.message) || 'network') + '); showing bundled sample.');
-      });
-  }
-
-  // ---- snippets
-  var TABS = [
-    ['CLI', function (la, ln) { return 'git clone https://github.com/Shadojus/open-weather-stations\ncd open-weather-stations\nnode src/cli.mjs near ' + la + ' ' + ln + ' --radius 50'; }],
-    ['curl', function (la, ln) { return "curl 'http://localhost:8787/v1/stations/near?lat=" + la + '&lng=' + ln + "&radiusKm=50'"; }],
-    ['MCP', function () { return JSON.stringify({ mcpServers: { 'weather-stations': { command: 'node', args: ['/path/to/open-weather-stations/src/cli.mjs', '--mcp'] } } }, null, 2); }],
-    ['Python', function (la, ln) { return 'pip install "git+https://github.com/Shadojus/open-weather-stations#subdirectory=python"\n\nfrom shadojus_weather_stations import WeatherStations\nws = WeatherStations()\nws.near(' + la + ', ' + ln + ', radius_km=50)'; }]
-  ];
-  var tab = 0;
-  function coords() {
-    return selected ? [selected.lat.toFixed(2), selected.lng.toFixed(2)] : ['48.35', '11.79'];
-  }
-  function updateSnippets() {
-    var c = coords();
-    $('code').textContent = TABS[tab][1](c[0], c[1]);
-    Array.prototype.forEach.call($('tabs').children, function (b, i) {
-      b.setAttribute('aria-selected', i === tab ? 'true' : 'false'); b.tabIndex = i === tab ? 0 : -1;
-    });
-  }
-  function initSnippets() {
-    var t = $('tabs');
-    TABS.forEach(function (d, i) {
-      var b = el('button', { type: 'button', role: 'tab', text: d[0] });
-      b.addEventListener('click', function () { tab = i; updateSnippets(); });
-      b.addEventListener('keydown', function (e) {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-          tab = (tab + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length; updateSnippets(); t.children[tab].focus();
-        }
-      });
-      t.appendChild(b);
-    });
-    $('copy').addEventListener('click', function () {
-      var txt = $('code').textContent;
-      function ok(m) { $('copied').textContent = m; setTimeout(function () { $('copied').textContent = ''; }, 2000); }
-      function fallback() {
-        var ta = el('textarea', { 'aria-hidden': 'true', style: 'position:fixed;left:-999px' }); ta.value = txt;
-        document.body.appendChild(ta); ta.select();
-        var done = false; try { done = document.execCommand('copy'); } catch (e) { }
-        document.body.removeChild(ta); ok(done ? 'Copied to clipboard' : 'Press Ctrl+C to copy');
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { ok('Copied to clipboard'); }, fallback);
-      else fallback();
-    });
-    updateSnippets();
-  }
-
-  function init(data) {
-    stations = (data && data.stations) || [];
-    $('count').textContent = stations.length;
-    fillSelect($('fc'), uniq('country'), 'All countries');
-    fillSelect($('fn'), uniq('network'), 'All networks');
-    ['q', 'fc', 'fn'].forEach(function (id) { $(id).addEventListener('input', applyFilters); $(id).addEventListener('change', applyFilters); });
-    buildBase(); initPan();
-    applyFilters();
-    var first = stations.filter(function (s) { return s.icaoId === 'EDDM'; })[0] || stations[0];
-    if (first) select(first, false);
-  }
-
-  initSnippets();
-  fetch('stations.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(init)
-    .catch(function (e) {
-      buildBase();
-      $('status').textContent = 'Could not load stations.json (' + (e && e.message) + '). Serve docs/ over HTTP.';
-    });
-})();
+fetch("land.json").then((r) => r.json()).then((j) => map.setLand(j.rings)).catch(() => {});
+fetch("stations.json").then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }).then((j) => {
+  stations = j.stations.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
+  for (const s of stations) s.short = s.name.replace(/\s*\(.*\)|\s+(International\s+)?Airport.*$/g, "").trim() || s.name;
+  map.setStations(stations);
+  const want = param.get("station"), first = stations.find((s) => s.stationId === want);
+  select(first || stations.find((s) => s.icaoId === "EDDF") || stations[0], Boolean(first));
+  load();
+  setInterval(() => { if (!document.hidden) load(); }, 15 * 60 * 1000);
+}).catch(() => { note = "noList"; renderStatus(); });
+window.openWeatherMap = map;

@@ -8,6 +8,8 @@ A zero-dependency directory of **publicly licensed weather & METAR stations** wi
 
 **Live Tool:** <https://open-weather-stations.shadojus.com> (part of [shadojus.com/open](https://shadojus.com/open)) — interactive world map, wind compass, live METAR.
 
+**Project page:** <https://shadojus.github.io/open-weather-stations/> — the 131 catalog stations with current values. That page shows weather model values from Open-Meteo for each station's location, because the official station feeds cannot be read directly from a browser. The library itself returns official station reports; a reading the station did not send stays `null`.
+
 - **Zero runtime dependencies** – Node ≥ 22.5 (`node:sqlite`, `node:http`, `node:test`), Python ≥ 3.9 stdlib only.
 - **Offline-first** – a curated catalog (`data/seed.json`, ~130 stations) is bundled; build an indexed SQLite DB on demand.
 - **Honest sourcing** – every source carries license + attribution (`data/SOURCES.json`); live fetches are HTTPS-only against a strict host allowlist.
@@ -144,7 +146,7 @@ No install step is needed – there is nothing to install.
 - The MCP server speaks stdio only: it opens no port, reads no user files and has no write or shell tools.
 - Observation text comes from third parties. Control characters are stripped; agents should still treat it as data, not instructions.
 - Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
-- The Explorer escapes all data before rendering and loads no third-party scripts, fonts or CDNs.
+- The project page builds all content as text nodes, loads no third-party scripts, fonts or CDNs, and may only contact `api.open-meteo.com` (Content Security Policy).
 
 ## Contributing
 

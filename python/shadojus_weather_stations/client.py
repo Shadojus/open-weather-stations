@@ -26,15 +26,6 @@ DWD_POI_BASE_URL = "https://opendata.dwd.de/weather/weather_reports/poi"
 GEOSPHERE_TAWES_URL = "https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min"
 METNO_FORECAST_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 
-DWD_MOUNTAIN_ELEVATION_M = {
-    "10961": 2964.0,
-    "10453": 1134.0,
-    "10962": 977.0,
-    "10908": 1493.0,
-    "10791": 1436.0,
-    "10578": 1215.0,
-}
-
 GEOSPHERE_WMO_TO_TAWES = {
     "11146": "11343",
 }
@@ -161,16 +152,6 @@ def _calc_dewpoint_c(temp_c: Optional[float], rh_pct: Optional[float]) -> Option
     return round((b * gamma) / (a - gamma), 1)
 
 
-def _estimate_barometric_hpa(elevation_m: Optional[float], temp_c: Optional[float]) -> Optional[float]:
-    if elevation_m is None or elevation_m <= 0:
-        return None
-    t_kelvin = (temp_c if temp_c is not None else 0.0) + 273.15
-    ratio = 1.0 - (0.0065 * elevation_m) / (t_kelvin + 0.0065 * elevation_m)
-    if ratio <= 0:
-        return None
-    return round(1013.25 * (ratio ** 5.255), 1)
-
-
 def parse_metar_visibility_m(raw_vis: Any, raw_metar: Optional[str] = None) -> Optional[int]:
     if raw_vis is not None and not isinstance(raw_vis, bool):
         if isinstance(raw_vis, (int, float)) and math.isfinite(raw_vis):
@@ -291,7 +272,6 @@ def parse_dwd_poi_csv(
     csv_text: str,
     station_id: Optional[str] = None,
     source: Optional[str] = None,
-    elevation_m: Optional[float] = None,
 ) -> Dict[str, Any]:
     lines = [ln.strip() for ln in (csv_text or "").splitlines() if ln.strip()]
     if len(lines) < 2:
@@ -396,10 +376,6 @@ def parse_dwd_poi_csv(
             "prestas0",
             "pressure",
         )
-        if pressure_hpa is None and row_source == "dwd-cdc-poi":
-            wmo_key = inferred_wmo or re.sub(r"^DWD-", "", str(row_sid), flags=re.IGNORECASE)
-            elev = elevation_m if elevation_m is not None else DWD_MOUNTAIN_ELEVATION_M.get(wmo_key)
-            pressure_hpa = _estimate_barometric_hpa(elev, temp_c)
 
         wdir, _, _ = first_num(
             cols,
@@ -788,7 +764,7 @@ class WeatherStations:
             "rawMetar": raw_ob,
         }
 
-    def _fetch_live_dwd(self, wmo_id: str, station_id: str, elevation_m: Optional[float] = None) -> Dict[str, Any]:
+    def _fetch_live_dwd(self, wmo_id: str, station_id: str) -> Dict[str, Any]:
         clean_wmo = str(wmo_id).strip()
         if not re.match(r"^[0-9A-Z]{4,6}\Z", clean_wmo):
             raise ValueError("invalid DWD station id")
@@ -799,7 +775,7 @@ class WeatherStations:
             csv_text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError:
             csv_text = raw_bytes.decode("latin-1")
-        return parse_dwd_poi_csv(csv_text, station_id=station_id, source="dwd-cdc-poi", elevation_m=elevation_m)
+        return parse_dwd_poi_csv(csv_text, station_id=station_id, source="dwd-cdc-poi")
 
     def _fetch_live_geosphere(self, wmo_or_tawes_id: str, station_id: str) -> Dict[str, Any]:
         raw_clean = re.sub(r"^GSA-", "", str(wmo_or_tawes_id).strip(), flags=re.IGNORECASE)
@@ -897,7 +873,7 @@ class WeatherStations:
             if s.get("icaoId"):
                 return self._fetch_live_metar(s["icaoId"], s["stationId"])
             if net == "dwd-cdc-poi" and s.get("wmoId"):
-                return self._fetch_live_dwd(s["wmoId"], s["stationId"], _num(s.get("elevationM")))
+                return self._fetch_live_dwd(s["wmoId"], s["stationId"])
             if net == "geosphere-austria" and (s.get("wmoId") or s.get("stationId")):
                 return self._fetch_live_geosphere(s.get("wmoId") or s["stationId"], s["stationId"])
             raise ValueError("No live telemetry feed configured for network %s" % net)
