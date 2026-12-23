@@ -138,8 +138,9 @@ class T(unittest.TestCase):
         self.assertEqual(o["temperatureC"], -3.4)
         self.assertEqual(o["dewpointC"], -13.8)
         self.assertEqual(o["visibilityM"], 75000)
-        self.assertIsNotNone(o["pressureHpa"])
+        self.assertIsNone(o["pressureHpa"])
         parsed = parse_dwd_poi_csv(DWD_CSV)
+        self.assertIsNone(parsed["pressureHpa"])
         self.assertEqual(parsed["stationId"], "DWD-10961")
 
     def test_latest_live_failure(self):

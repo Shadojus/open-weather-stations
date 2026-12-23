@@ -2,62 +2,75 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://aviationweather.gov; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Open Weather Stations · Radar Explorer</title>
-<meta name="description" content="Explore open weather stations on an interactive map. Query via CLI, REST, MCP or Python.">
-<meta name="theme-color" content="#07090E">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2310B981'/%3E%3C/svg%3E">
+<meta name="referrer" content="no-referrer">
+<title>Open Weather Stations</title>
+<meta name="description" content="Current weather for 131 official weather stations on a world map. Free data, open source, no sign-up.">
+<meta name="theme-color" content="#08131f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2363b3ed'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="explorer.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="top glass">
-  <div class="brand"><span class="dot"></span><h1>OPEN<b>WEATHER</b>STATIONS</h1></div>
-  <p class="sub">Radar Explorer · <span id="count">0</span> stations</p>
+<a class="skip" href="#q" data-t="skip"></a>
+<header class="top">
+  <strong class="brand">Open Weather Stations</strong>
+  <nav aria-label="Language / Sprache"><button type="button" data-lang="de" lang="de">Deutsch</button><button type="button" data-lang="en" lang="en">English</button></nav>
 </header>
-<main id="main">
-  <section class="glass mapwrap" aria-label="World map">
-    <div class="maptools">
-      <button type="button" id="zin" aria-label="Zoom in">+</button>
-      <button type="button" id="zout" aria-label="Zoom out">−</button>
-      <button type="button" id="zreset" aria-label="Reset view">⌂</button>
-    </div>
-    <svg id="map" viewBox="0 0 360 180" role="group" aria-label="Station map. Use the station list or Tab to markers; Enter selects." preserveAspectRatio="xMidYMid meet"></svg>
-    <div id="tip" class="tip" role="tooltip" hidden></div>
-  </section>
 
-  <aside class="glass side" aria-label="Station finder">
-    <div class="filters">
-      <label for="q">Search</label>
-      <input id="q" type="search" placeholder="Name, ICAO, WMO…" autocomplete="off">
-      <div class="row">
-        <div><label for="fc">Country</label><select id="fc"></select></div>
-        <div><label for="fn">Network</label><select id="fn"></select></div>
+<main>
+  <h1 data-t="title"></h1>
+  <p class="lead" data-t="lead"></p>
+
+  <div class="bar">
+    <div class="find">
+      <label class="sr" for="q" data-t="search"></label>
+      <input id="q" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" data-ph="searchPh">
+      <ul id="hits" role="listbox" hidden></ul>
+    </div>
+    <button type="button" id="near" data-t="near"></button>
+  </div>
+  <div class="modes" role="group" id="modes" data-al="modes"></div>
+
+  <section class="mapcard" data-al="mapLabel">
+    <div class="stage">
+      <canvas id="map" tabindex="0" role="application" data-al="mapHelp"></canvas>
+      <div class="zoom">
+        <button type="button" id="zin" data-al="zin">+</button>
+        <button type="button" id="zout" data-al="zout">−</button>
+        <button type="button" id="zreset" data-al="world">⟲</button>
       </div>
-      <p id="status" class="muted" aria-live="polite"></p>
+      <p id="hint" class="hint" aria-hidden="true"></p>
     </div>
-    <ul id="list" class="list" aria-label="Stations"></ul>
-  </aside>
-
-  <section class="glass inspector" aria-label="Station inspector" aria-live="polite" id="inspector">
-    <p class="muted">Select a station on the map or list.</p>
+    <p class="mapfoot"><span id="status" role="status"></span> <button type="button" id="reload" data-t="reload"></button></p>
   </section>
 
-  <section class="glass snippets" aria-label="Usage snippets">
-    <h2>Use it</h2>
-    <div role="tablist" id="tabs" aria-label="Snippet language"></div>
-    <div class="codewrap">
-      <pre id="code" tabindex="0"></pre>
-      <button type="button" id="copy">Copy</button>
+  <section id="now" class="card" aria-live="polite"></section>
+
+  <section class="card">
+    <h2 data-t="listTitle"></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th scope="col" data-t="cStation"></th><th scope="col" data-t="cCountry"></th><th scope="col" class="n" data-t="cTemp"></th><th scope="col" class="n" data-t="cWind"></th><th scope="col" data-t="cSky"></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
     </div>
-    <p id="copied" class="muted" aria-live="polite"></p>
+    <button type="button" id="more" hidden></button>
+  </section>
+
+  <section class="card">
+    <h2 data-t="devTitle"></h2>
+    <p data-t="devLead"></p>
+    <div role="tablist" id="tabs" data-al="devTitle"></div>
+    <div class="codewrap" role="tabpanel" id="panel"><pre id="code" tabindex="0"></pre><button type="button" id="copy" data-t="copy"></button></div>
+    <p id="copied" class="muted" role="status"></p>
   </section>
 </main>
-<footer class="glass foot">
-  <p><b>Data attribution:</b> NOAA / NWS — public domain. DWD, GeoSphere Austria, MET Norway, MeteoSwiss, Open-Meteo — CC BY 4.0.</p>
-  <p>Code released under the MIT License · <a href="https://open-weather-stations.shadojus.com" target="_blank" rel="noopener noreferrer">open-weather-stations.shadojus.com</a> · <a href="https://shadojus.com/open" target="_blank" rel="noopener noreferrer">shadojus.com/open</a> · <a href="https://github.com/shadojus/open-weather-stations">shadojus/open-weather-stations</a></p>
+<footer>
+  <p data-t="srcNote"></p>
+  <p>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) · Map: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (public domain)</p>
+  <p><a href="https://open-weather-stations.shadojus.com" data-t="live"></a> · <a href="https://github.com/Shadojus/open-weather-stations" data-t="code"></a> · MIT License</p>
 </footer>
-<script src="explorer.js"></script>
+<script type="module" src="explorer.js"></script>
 </body>
 </html>

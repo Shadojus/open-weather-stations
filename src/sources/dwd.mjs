@@ -1,15 +1,6 @@
 import { fetchAllowed } from "./http.mjs";
 import { calculateRelativeHumidity } from "./metar.mjs";
 
-const DWD_MOUNTAIN_ELEVATION_M = Object.freeze({
-  "10961": 2964, // Zugspitze
-  "10453": 1134, // Brocken
-  "10962": 977,  // Hohenpeissenberg
-  "10908": 1493, // Feldberg/Schwarzwald
-  "10791": 1436, // Grosser Arber
-  "10578": 1215  // Fichtelberg
-});
-
 const GEOSPHERE_WMO_TO_TAWES = Object.freeze({
   "11146": "11343" // Hoher Sonnblick WMO 11146 -> GeoSphere TAWES 11343
 });
@@ -59,14 +50,6 @@ function parseLocalizedNumber(raw) {
   return Number.isFinite(num) ? num : null;
 }
 
-function estimateBarometricPressureHpa(elevationM, tempC) {
-  if (!Number.isFinite(elevationM) || elevationM <= 0) return null;
-  const tKelvin = (Number.isFinite(tempC) ? tempC : 0) + 273.15;
-  const ratio = 1 - (0.0065 * elevationM) / (tKelvin + 0.0065 * elevationM);
-  if (ratio <= 0) return null;
-  return Number((1013.25 * Math.pow(ratio, 5.255)).toFixed(1));
-}
-
 function parseDwdDateTime(dateStr, timeStr) {
   const dm = /^(\d{2})\.(\d{2})\.(\d{2,4})$/.exec(String(dateStr ?? "").trim());
   const tm = /^(\d{2}):(\d{2})/.exec(String(timeStr ?? "").trim());
@@ -107,7 +90,7 @@ const CLOUD_DESC = {
  * GeoSphere Austria TAWES CSV exports into normalized Observation records.
  *
  * @param {string} csvText
- * @param {{ stationId?: string, source?: string, elevationM?: number }} [options]
+ * @param {{ stationId?: string, source?: string }} [options]
  */
 export function parseDwdPoiCsv(csvText, options = {}) {
   const lines = String(csvText ?? "")
@@ -240,7 +223,7 @@ export function parseDwdPoiCsv(csvText, options = {}) {
       "humidity"
     ).value;
 
-    let pressureHpa = firstNumberFrom(
+    const pressureHpa = firstNumberFrom(
       cols,
       "pressure_reduced_to_mean_sea_level",
       "pressure_air_sea_level",
@@ -250,16 +233,6 @@ export function parseDwdPoiCsv(csvText, options = {}) {
       "prestas0",
       "pressure"
     ).value;
-
-    if (pressureHpa === null && source === "dwd-cdc-poi") {
-      const strippedWmo = String(inferredWmoId ?? String(rowStationId).replace(/^DWD-/i, ""));
-      const elevM = Number.isFinite(options.elevationM)
-        ? options.elevationM
-        : DWD_MOUNTAIN_ELEVATION_M[strippedWmo];
-      if (Number.isFinite(elevM)) {
-        pressureHpa = estimateBarometricPressureHpa(elevM, temperatureC);
-      }
-    }
 
     const windDirectionDeg = firstNumberFrom(
       cols,
@@ -364,7 +337,7 @@ export function parseDwdPoiCsv(csvText, options = {}) {
  * Fetches live DWD Open Data POI CSV report for a 5-digit WMO station ID.
  *
  * @param {string} wmoId
- * @param {{ stationId?: string, elevationM?: number, fetchImpl?: typeof fetch, timeoutMs?: number }} [options]
+ * @param {{ stationId?: string, fetchImpl?: typeof fetch, timeoutMs?: number }} [options]
  */
 export async function fetchLiveDwdPoi(wmoId, options = {}) {
   const cleanWmo = String(wmoId ?? "").trim();
@@ -376,8 +349,7 @@ export async function fetchLiveDwdPoi(wmoId, options = {}) {
   const csvText = await response.text();
   return parseDwdPoiCsv(csvText, {
     stationId: options.stationId ?? `DWD-${cleanWmo}`,
-    source: "dwd-cdc-poi",
-    elevationM: options.elevationM
+    source: "dwd-cdc-poi"
   });
 }
 
