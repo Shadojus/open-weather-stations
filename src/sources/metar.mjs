@@ -1,6 +1,7 @@
-import { fetchAllowed } from "./http.mjs";
+import { cleanUpstreamText, fetchAllowed } from "./http.mjs";
 
 const WX_MAP = {
+  __proto__: null,
   "-RA": "Light Rain",
   RA: "Rain",
   "+RA": "Heavy Rain",
@@ -34,6 +35,7 @@ const WX_MAP = {
 };
 
 const CLOUD_RANK = {
+  __proto__: null,
   CLR: 1,
   SKC: 1,
   NSC: 1,
@@ -47,6 +49,7 @@ const CLOUD_RANK = {
 };
 
 const CLOUD_CONDITION = {
+  __proto__: null,
   CAVOK: "Clear",
   CLR: "Clear",
   SKC: "Clear",
@@ -150,7 +153,7 @@ function parseVisibilityToken(tokens, idx) {
  * @param {{ stationId?: string, referenceDate?: Date }} [options]
  */
 export function parseMetarText(rawText, options = {}) {
-  const cleaned = String(rawText ?? "").trim().replace(/\s+/g, " ");
+  const cleaned = cleanUpstreamText(rawText, 1024);
   if (!cleaned) {
     throw new Error("Empty METAR string");
   }
@@ -322,7 +325,7 @@ export function parseMetarObservation(input, fallbackStationId) {
     throw new Error("Expected METAR string or JSON observation object");
   }
 
-  const rawOb = typeof input.rawOb === "string" && input.rawOb.trim() ? input.rawOb.trim() : null;
+  const rawOb = typeof input.rawOb === "string" ? cleanUpstreamText(input.rawOb, 1024) || null : null;
   const base = rawOb
     ? parseMetarText(rawOb, { stationId: input.icaoId ?? fallbackStationId })
     : {
@@ -344,7 +347,7 @@ export function parseMetarObservation(input, fallbackStationId) {
         rawMetar: null
       };
 
-  const stationId = String(input.icaoId ?? input.stationId ?? fallbackStationId ?? base.stationId);
+  const stationId = cleanUpstreamText(input.icaoId ?? input.stationId ?? fallbackStationId ?? base.stationId, 64);
   let observedAt = base.observedAt;
   if (typeof input.obsTime === "number" && Number.isFinite(input.obsTime)) {
     observedAt = new Date(input.obsTime * 1000).toISOString();
@@ -406,7 +409,7 @@ export function parseMetarObservation(input, fallbackStationId) {
   if (Array.isArray(input.clouds) && input.clouds.length > 0) {
     for (const layer of input.clouds) {
       const cover = layer?.cover;
-      if (cover && (CLOUD_RANK[cover] ?? 0) > (CLOUD_RANK[cloudCover] ?? 0)) {
+      if (typeof cover === "string" && (CLOUD_RANK[cover] ?? 0) > (CLOUD_RANK[cloudCover] ?? 0)) {
         cloudCover = cover;
       }
     }
@@ -414,8 +417,8 @@ export function parseMetarObservation(input, fallbackStationId) {
 
   let condition = base.condition;
   if (typeof input.wxString === "string" && input.wxString.trim()) {
-    const firstCode = input.wxString.trim().split(/\s+/)[0];
-    condition = WX_MAP[firstCode] ?? input.wxString.trim();
+    const wx = cleanUpstreamText(input.wxString, 64);
+    condition = WX_MAP[wx.split(" ")[0]] ?? (wx || condition);
   } else if (!rawOb && cloudCover) {
     condition = CLOUD_CONDITION[cloudCover] ?? condition;
   }

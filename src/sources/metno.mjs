@@ -1,7 +1,8 @@
-import { fetchAllowed } from "./http.mjs";
+import { cleanUpstreamText, fetchAllowed } from "./http.mjs";
 import { calculateRelativeHumidity } from "./metar.mjs";
 
 const SYMBOL_MAP = Object.freeze({
+  __proto__: null,
   clearsky: "Clear",
   fair: "Fair",
   partlycloudy: "Partly Cloudy",
@@ -48,7 +49,7 @@ function mapCloudPercent(pct) {
 
 function humanizeSymbol(symbolCode, cloudCover) {
   if (typeof symbolCode === "string" && symbolCode.trim()) {
-    const base = symbolCode.trim().toLowerCase().replace(/_(day|night|polartwilight)$/, "");
+    const base = cleanUpstreamText(symbolCode, 64).toLowerCase().replace(/_(day|night|polartwilight)$/, "");
     if (SYMBOL_MAP[base]) return SYMBOL_MAP[base];
     return base.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
   }

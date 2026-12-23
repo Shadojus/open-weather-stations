@@ -15,12 +15,16 @@ A zero-dependency directory of **publicly licensed weather & METAR stations** wi
 
 ## Quick start
 
+Install from this repository only.
+
 ```bash
-npx @shadojus/open-weather-stations near 48.35 11.79 --radius 50
-npx @shadojus/open-weather-stations station EDDM --live
-npx @shadojus/open-weather-stations search munich --json
-npx @shadojus/open-weather-stations sources
-npx @shadojus/open-weather-stations serve --port 8787
+git clone https://github.com/Shadojus/open-weather-stations
+cd open-weather-stations
+node src/cli.mjs near 48.35 11.79 --radius 50
+node src/cli.mjs station EDDM --live
+node src/cli.mjs search munich --json
+node src/cli.mjs sources
+node src/cli.mjs serve --port 8787
 ```
 
 ### CLI
@@ -40,7 +44,7 @@ Exit codes: `0` ok, `1` not found / runtime error, `2` usage error.
 ### Library
 
 ```js
-import { createWeatherStations, stationsNear, getLatestObservation } from "@shadojus/open-weather-stations";
+import { createWeatherStations, stationsNear, getLatestObservation } from "./src/index.mjs";
 
 const near = stationsNear(48.35, 11.79, { radiusKm: 50 });          // [{ stationId: "EDDM", distanceKm: 0.51, … }]
 const obs  = await getLatestObservation("EDDM", { live: true });    // { isLive: true, … } or { fallback: true, … }
@@ -53,7 +57,7 @@ Types are included (`src/index.d.ts`). Parsers (`parseMetarText`, `parseMetarObs
 ### REST server
 
 ```bash
-npx @shadojus/open-weather-stations serve
+node src/cli.mjs serve
 curl 'http://localhost:8787/v1/stations/near?lat=48.35&lng=11.79&radiusKm=50'
 ```
 
@@ -74,7 +78,7 @@ Behaviour: CORS `*`, SHA-256 `ETag` with conditional `304`, `Cache-Control: publ
 ```json
 {
   "mcpServers": {
-    "weather-stations": { "command": "npx", "args": ["-y", "@shadojus/open-weather-stations", "--mcp"] }
+    "weather-stations": { "command": "node", "args": ["/path/to/open-weather-stations/src/cli.mjs", "--mcp"] }
   }
 }
 ```
@@ -84,7 +88,8 @@ JSON-RPC 2.0 over stdio (`protocolVersion: "2024-11-05"`). Tools: `search_statio
 ### Python
 
 ```bash
-pip install shadojus-weather-stations   # stdlib only, Python >= 3.9
+# stdlib only, Python >= 3.9
+pip install "git+https://github.com/Shadojus/open-weather-stations#subdirectory=python"
 ```
 
 ```python
@@ -124,7 +129,7 @@ When `data/stations.sqlite` exists it is picked up automatically.
 ## Development
 
 ```bash
-npm test                                          # node --test (53 tests: core, parsers, SQLite, HTTP, CLI, MCP)
+npm test                                          # node --test (core, parsers, SQLite, HTTP, CLI, MCP, security)
 python -m unittest discover -s python/tests       # Python client
 ```
 
@@ -132,8 +137,13 @@ No install step is needed – there is nothing to install.
 
 ## Security notes
 
-- Outbound requests are HTTPS-only and restricted to the allowlisted hosts in `src/sources/http.mjs`, with timeouts.
+- Outbound requests are HTTPS-only and restricted to the allowlisted hosts in `src/sources/http.mjs`, including every redirect hop, with one deadline and a size limit per response.
 - Station ids are validated (`[A-Za-z0-9._:-]{1,64}`); query parameters are range-checked; the server is read-only.
+- Live lookups over REST are cached for 60 s, shared between identical requests and capped in parallel.
+- With `--trust-proxy` only the last `X-Forwarded-For` entry (written by your proxy) is used.
+- The MCP server speaks stdio only: it opens no port, reads no user files and has no write or shell tools.
+- Observation text comes from third parties. Control characters are stripped; agents should still treat it as data, not instructions.
+- Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - The Explorer escapes all data before rendering and loads no third-party scripts, fonts or CDNs.
 
 ## Contributing

@@ -115,6 +115,51 @@ export class RateLimiter {
   }
 }
 
+/**
+ * Shields the public upstream feeds: identical live lookups share one request and
+ * its result for `ttlMs`, and only `maxConcurrent` lookups run at the same time.
+ */
+export class LiveCache {
+  /** @param {{ ttlMs?: number, maxEntries?: number, maxConcurrent?: number, now?: () => number }} [options] */
+  constructor(options = {}) {
+    this.ttlMs = options.ttlMs ?? 60_000;
+    this.maxEntries = options.maxEntries ?? 1000;
+    this.maxConcurrent = options.maxConcurrent ?? 16;
+    this.now = options.now ?? Date.now;
+    /** @type {Map<string, { expiresAt: number, promise: Promise<any> }>} */
+    this.entries = new Map();
+    this.active = 0;
+  }
+
+  /**
+   * @template T
+   * @param {string} key
+   * @param {() => Promise<T>} load
+   * @returns {Promise<T> | null} null when too many lookups are already running
+   */
+  get(key, load) {
+    const t = this.now();
+    const hit = this.entries.get(key);
+    if (hit && hit.expiresAt > t) return hit.promise;
+    if (this.active >= this.maxConcurrent) return null;
+    this.entries.delete(key);
+    while (this.entries.size >= this.maxEntries) {
+      this.entries.delete(this.entries.keys().next().value);
+    }
+    this.active += 1;
+    const promise = Promise.resolve()
+      .then(load)
+      .finally(() => {
+        this.active -= 1;
+      });
+    promise.catch(() => {
+      if (this.entries.get(key)?.promise === promise) this.entries.delete(key);
+    });
+    this.entries.set(key, { expiresAt: t + this.ttlMs, promise });
+    return promise;
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* OpenAPI                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -257,7 +302,8 @@ export function buildOpenApiDocument(serverUrl = "http://localhost:8787") {
               description: "Observation",
               content: { "application/json": { schema: { $ref: "#/components/schemas/Observation" } } }
             },
-            404: errorResponse("Unknown station")
+            404: errorResponse("Unknown station"),
+            503: errorResponse("Too many live lookups in progress")
           }
         }
       }
@@ -420,12 +466,14 @@ function etagMatches(header, etag) {
  *   rateLimiter?: RateLimiter | null,
  *   trustProxy?: boolean,
  *   publicUrl?: string,
- *   cacheMaxAgeSec?: number
+ *   cacheMaxAgeSec?: number,
+ *   liveCache?: LiveCache
  * }} [options]
  */
 export function createServer(options = {}) {
   const client = options.client ?? createWeatherStations();
   const limiter = options.rateLimiter === undefined ? new RateLimiter() : options.rateLimiter;
+  const liveCache = options.liveCache ?? new LiveCache();
   const maxAge = options.cacheMaxAgeSec ?? 60;
   const baseHeaders = {
     "Access-Control-Allow-Origin": "*",
@@ -434,13 +482,17 @@ export function createServer(options = {}) {
     "Access-Control-Expose-Headers": "ETag, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After",
     "Access-Control-Max-Age": "86400",
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer"
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "Cross-Origin-Resource-Policy": "cross-origin"
   };
 
   function clientAddress(req) {
     if (options.trustProxy) {
       const fwd = req.headers["x-forwarded-for"];
-      if (typeof fwd === "string" && fwd.trim()) return fwd.split(",")[0].trim();
+      // Only the last entry was written by our own proxy; earlier ones are client-supplied.
+      const last = typeof fwd === "string" ? fwd.split(",").pop().trim() : "";
+      if (net.isIP(last)) return last;
     }
     return req.socket.remoteAddress;
   }
@@ -481,9 +533,8 @@ export function createServer(options = {}) {
       });
     }
     if (pathname === "/openapi.json") {
-      const host = req.headers.host;
-      const serverUrl = options.publicUrl ?? (host ? `http://${host}` : "http://localhost:8787");
-      return send(req, res, 200, buildOpenApiDocument(serverUrl));
+      // The Host header is client-controlled, so it is never echoed into this cacheable document.
+      return send(req, res, 200, buildOpenApiDocument(options.publicUrl ?? "/"));
     }
     if (pathname === "/v1/sources") {
       const sources = client.listSources();
@@ -534,8 +585,16 @@ export function createServer(options = {}) {
 
       const liveRaw = (searchParams.get("live") ?? "").toLowerCase();
       const live = ["1", "true", "yes"].includes(liveRaw);
-      const obs = await client.getLatestObservation(id, { live });
+      const lookup = live
+        ? liveCache.get(id.toUpperCase(), () => client.getLatestObservation(id, { live: true }))
+        : client.getLatestObservation(id, { live: false });
+      if (!lookup) {
+        res.setHeader("Retry-After", "5");
+        throw new HttpError(503, "live_busy", "Too many live lookups in progress");
+      }
+      let obs = await lookup;
       if (!obs) throw new HttpError(404, "station_not_found", `Unknown station "${id}"`);
+      if (obs.fallbackReason) obs = { ...obs, fallbackReason: "Live upstream unavailable" };
       return send(req, res, 200, obs, live ? { "Cache-Control": "no-store" } : {});
     }
 
@@ -564,7 +623,12 @@ export function createServer(options = {}) {
         }
       }
 
-      const url = new URL(req.url ?? "/", "http://localhost");
+      let url;
+      try {
+        url = new URL(req.url ?? "/", "http://localhost");
+      } catch {
+        throw new HttpError(400, "invalid_request", "Malformed request target");
+      }
       await route(req, res, url);
     } catch (err) {
       const known = err instanceof HttpError;
@@ -582,6 +646,7 @@ export function createServer(options = {}) {
   server.keepAliveTimeout = 5000;
   server.headersTimeout = 10_000;
   server.requestTimeout = 25_000;
+  server.maxConnections = 1024;
   return server;
 }
 

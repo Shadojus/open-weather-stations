@@ -92,7 +92,7 @@ export function deserializeStationRow(row) {
  * @param {string} dbPath
  */
 export function openStationDatabase(dbPath) {
-  const db = new DatabaseSync(dbPath);
+  const db = new DatabaseSync(dbPath, { readOnly: true });
 
   const stmtById = db.prepare(`
     SELECT * FROM stations

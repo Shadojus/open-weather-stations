@@ -339,10 +339,10 @@
 
   // ---- snippets
   var TABS = [
-    ['npx', function (la, ln) { return 'npx @shadojus/open-weather-stations near ' + la + ' ' + ln + ' --radius 50'; }],
+    ['CLI', function (la, ln) { return 'git clone https://github.com/Shadojus/open-weather-stations\ncd open-weather-stations\nnode src/cli.mjs near ' + la + ' ' + ln + ' --radius 50'; }],
     ['curl', function (la, ln) { return "curl 'http://localhost:8787/v1/stations/near?lat=" + la + '&lng=' + ln + "&radiusKm=50'"; }],
-    ['MCP', function () { return JSON.stringify({ mcpServers: { 'weather-stations': { command: 'npx', args: ['-y', '@shadojus/open-weather-stations', '--mcp'] } } }, null, 2); }],
-    ['Python', function (la, ln) { return 'pip install shadojus-weather-stations\n\nfrom shadojus_weather_stations import WeatherStations\nws = WeatherStations()\nws.near(' + la + ', ' + ln + ', radius_km=50)'; }]
+    ['MCP', function () { return JSON.stringify({ mcpServers: { 'weather-stations': { command: 'node', args: ['/path/to/open-weather-stations/src/cli.mjs', '--mcp'] } } }, null, 2); }],
+    ['Python', function (la, ln) { return 'pip install "git+https://github.com/Shadojus/open-weather-stations#subdirectory=python"\n\nfrom shadojus_weather_stations import WeatherStations\nws = WeatherStations()\nws.near(' + la + ', ' + ln + ', radius_km=50)'; }]
   ];
   var tab = 0;
   function coords() {

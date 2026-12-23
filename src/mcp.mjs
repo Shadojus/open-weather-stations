@@ -8,6 +8,9 @@ import { VERSION } from "./server.mjs";
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const SERVER_INFO = Object.freeze({ name: "open-weather-stations", version: VERSION });
 
+const MAX_ARGUMENT_LENGTH = 200;
+const MAX_BATCH_LENGTH = 50;
+
 const ICAO_OR_ID = { type: "string", minLength: 1, maxLength: 64, description: "Station id, ICAO code or WMO id" };
 
 export const TOOLS = Object.freeze([
@@ -17,7 +20,7 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Free-text query (empty lists all)" },
+        query: { type: "string", maxLength: 200, description: "Free-text query (empty lists all)" },
         country: { type: "string", description: "ISO 3166-1 alpha-2 country filter" },
         network: { type: "string", description: "Source/network id filter" },
         limit: { type: "integer", minimum: 1, maximum: 500, default: 25 }
@@ -84,6 +87,11 @@ export function createMcpHandler(options = {}) {
   async function callTool(name, args = {}) {
     if (args === null || typeof args !== "object" || Array.isArray(args)) {
       throw new RpcError(-32602, "Tool arguments must be an object");
+    }
+    for (const [key, value] of Object.entries(args)) {
+      if (typeof value === "string" && value.length > MAX_ARGUMENT_LENGTH) {
+        throw new RpcError(-32602, `Tool argument "${key.slice(0, 64)}" is too long`);
+      }
     }
     try {
       switch (name) {
@@ -197,7 +205,7 @@ export function createMcpHandler(options = {}) {
       return JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
     }
     if (Array.isArray(parsed)) {
-      if (parsed.length === 0) {
+      if (parsed.length === 0 || parsed.length > MAX_BATCH_LENGTH) {
         return JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
       }
       const replies = (await Promise.all(parsed.map(handleMessage))).filter(Boolean);

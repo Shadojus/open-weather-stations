@@ -19,6 +19,7 @@ ALLOWED_HOSTS = (
     "api.met.no",
     "data.geo.admin.ch",
 )
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 METAR_URL = "https://aviationweather.gov/api/data/metar"
 DWD_POI_BASE_URL = "https://opendata.dwd.de/weather/weather_reports/poi"
 GEOSPHERE_TAWES_URL = "https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min"
@@ -463,8 +464,35 @@ def parse_dwd_poi_csv(
 
 def _check_url(url: str) -> None:
     p = urllib.parse.urlparse(url)
-    if p.scheme != "https" or (p.hostname or "").lower() not in ALLOWED_HOSTS:
+    if (
+        p.scheme != "https"
+        or (p.hostname or "").lower() not in ALLOWED_HOSTS
+        or p.port is not None
+        or p.username is not None
+        or p.password is not None
+    ):
         raise ValueError("host not allowed: %s" % url)
+
+
+def _origin(url: str) -> Tuple[str, str, Optional[int]]:
+    p = urllib.parse.urlparse(url)
+    return p.scheme, (p.hostname or "").lower(), p.port
+
+
+class _GuardedRedirects(urllib.request.HTTPRedirectHandler):
+    """Upstream feeds may only redirect inside the allowlist, a custom base_url only to itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if _origin(newurl) != _origin(req.full_url):
+            _check_url(req.full_url)
+            _check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _clean_text(value: Any, max_length: int = 512) -> str:
+    """Strip control characters from upstream free text and cap its length."""
+    text = re.sub(r"[^\x20-\x7E]+", " ", str(value)[: max_length * 4])
+    return re.sub(r" {2,}", " ", text).strip()[:max_length]
 
 
 def _default_opener(url: str, timeout: float) -> bytes:
@@ -475,8 +503,12 @@ def _default_opener(url: str, timeout: float) -> bytes:
             "Accept": "application/json, text/plain, text/csv;q=0.9, */*;q=0.5",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
-        return r.read()
+    opener = urllib.request.build_opener(_GuardedRedirects())
+    with opener.open(req, timeout=timeout) as r:
+        data = r.read(MAX_RESPONSE_BYTES + 1)
+    if len(data) > MAX_RESPONSE_BYTES:
+        raise ValueError("upstream response exceeds the size limit")
+    return data
 
 
 def _num(v: Any) -> Optional[float]:
@@ -499,12 +531,13 @@ def _extract_metar_clouds_and_wx(m: Dict[str, Any], raw_ob: Optional[str]) -> Tu
                 if cov and CLOUD_RANK.get(cov, 0) > CLOUD_RANK.get(cloud_cover or "", 0):
                     cloud_cover = cov
     if not cloud_cover and isinstance(m.get("cover"), str) and m["cover"].strip():
-        cloud_cover = m["cover"].strip().upper()
+        cloud_cover = _clean_text(m["cover"], 16).upper()
     wx_cond: Optional[str] = None
     wx_str = m.get("wxString")
     if isinstance(wx_str, str) and wx_str.strip():
-        first_code = wx_str.strip().split()[0]
-        wx_cond = WX_MAP.get(first_code, wx_str.strip())
+        wx_clean = _clean_text(wx_str, 64)
+        if wx_clean:
+            wx_cond = WX_MAP.get(wx_clean.split()[0], wx_clean)
 
     if raw_ob:
         main_tokens = raw_ob.split("RMK")[0].split()
@@ -580,7 +613,7 @@ class WeatherStations:
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         if self.base_url:
             try:
-                return self._rest("/v1/stations/" + urllib.parse.quote(str(id)))
+                return self._rest("/v1/stations/" + urllib.parse.quote(str(id), safe=""))
             except Exception:
                 return None
         q = str(id or "").strip().lower()
@@ -700,7 +733,7 @@ class WeatherStations:
         else:
             observed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        raw_ob = m.get("rawOb") if isinstance(m.get("rawOb"), str) else None
+        raw_ob = _clean_text(m["rawOb"], 1024) or None if isinstance(m.get("rawOb"), str) else None
         wdir_raw = m.get("wdir")
         wdir = None if wdir_raw == "VRB" else _num(wdir_raw)
         cloud_cover, condition = _extract_metar_clouds_and_wx(m, raw_ob)
@@ -727,6 +760,8 @@ class WeatherStations:
 
     def _fetch_live_dwd(self, wmo_id: str, station_id: str, elevation_m: Optional[float] = None) -> Dict[str, Any]:
         clean_wmo = str(wmo_id).strip()
+        if not re.match(r"^[0-9A-Z]{4,6}\Z", clean_wmo):
+            raise ValueError("invalid DWD station id")
         url = f"{DWD_POI_BASE_URL}/{clean_wmo}-BEOB.csv"
         _check_url(url)
         raw_bytes = self._fetch(url)
@@ -779,7 +814,7 @@ class WeatherStations:
         )
         cond = CLOUD_CONDITION.get(cloud_cover, "Fair")
         if isinstance(sym, str) and sym.strip():
-            base_sym = re.sub(r"_(day|night|polartwilight)$", "", sym.strip().lower())
+            base_sym = re.sub(r"_(day|night|polartwilight)$", "", _clean_text(sym, 64).lower())
             cond = base_sym.replace("_", " ").title()
         return {
             "stationId": station_id,
@@ -805,7 +840,7 @@ class WeatherStations:
         if self.base_url:
             try:
                 return self._rest(
-                    "/v1/stations/%s/latest" % urllib.parse.quote(str(id)),
+                    "/v1/stations/%s/latest" % urllib.parse.quote(str(id), safe=""),
                     {"live": 1 if live else None},
                 )
             except Exception:

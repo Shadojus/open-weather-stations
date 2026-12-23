@@ -21,6 +21,11 @@ export const ALLOWED_HOSTS = Object.freeze([
   "data.geo.admin.ch"
 ]);
 
+/** Hard limit for one upstream payload, applied before and after decompression. */
+export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+
 const ALLOWED_HOST_SET = new Set(ALLOWED_HOSTS);
 
 /**
@@ -46,6 +51,12 @@ export function assertAllowedUrl(rawUrl) {
     throw err;
   }
 
+  if (parsed.username || parsed.password || parsed.port) {
+    const err = new Error("Credentials and custom ports are not permitted in upstream URLs");
+    err.code = "ERR_DISALLOWED_HOST";
+    throw err;
+  }
+
   const host = parsed.hostname.toLowerCase();
   if (!ALLOWED_HOST_SET.has(host)) {
     const err = new Error(
@@ -58,7 +69,34 @@ export function assertAllowedUrl(rawUrl) {
   return parsed;
 }
 
-function fetchHttpsIpv4(url, headers, timeoutMs, redirectsLeft = 3) {
+function tooLargeError() {
+  const err = new Error("Upstream response exceeds the size limit");
+  err.code = "ERR_UPSTREAM_TOO_LARGE";
+  return err;
+}
+
+/** Policy violations must surface as-is and never trigger a second attempt. */
+function isPolicyError(err) {
+  return ["ERR_INVALID_URL", "ERR_INSECURE_PROTOCOL", "ERR_DISALLOWED_HOST", "ERR_UPSTREAM_TOO_LARGE"].includes(err?.code);
+}
+
+/**
+ * Strips control characters (terminal escapes, line breaks) from free text that
+ * originates upstream and caps its length.
+ *
+ * @param {unknown} value
+ * @param {number} [maxLength]
+ */
+export function cleanUpstreamText(value, maxLength = 512) {
+  return String(value ?? "")
+    .slice(0, maxLength * 4)
+    .replace(/[^\x20-\x7E]+/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim()
+    .slice(0, maxLength);
+}
+
+function fetchHttpsIpv4(url, headers, signal, redirectsLeft = MAX_REDIRECTS) {
   return new Promise((resolve, reject) => {
     const validUrl = assertAllowedUrl(url);
     const req = https.request(
@@ -67,15 +105,16 @@ function fetchHttpsIpv4(url, headers, timeoutMs, redirectsLeft = 3) {
         method: "GET",
         family: 4,
         headers: { ...headers, "Accept-Encoding": "gzip, deflate" },
-        timeout: timeoutMs
+        signal
       },
       (res) => {
         const status = res.statusCode ?? 500;
-        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && redirectsLeft > 0) {
+        res.on("error", reject);
+        if (REDIRECT_STATUS.has(status) && res.headers.location && redirectsLeft > 0) {
           res.resume();
           try {
             const nextUrl = assertAllowedUrl(new URL(res.headers.location, validUrl));
-            resolve(fetchHttpsIpv4(nextUrl, headers, timeoutMs, redirectsLeft - 1));
+            resolve(fetchHttpsIpv4(nextUrl, headers, signal, redirectsLeft - 1));
           } catch (redirErr) {
             reject(redirErr);
           }
@@ -83,15 +122,25 @@ function fetchHttpsIpv4(url, headers, timeoutMs, redirectsLeft = 3) {
         }
 
         const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
+        let total = 0;
+        res.on("data", (chunk) => {
+          total += chunk.length;
+          if (total > MAX_RESPONSE_BYTES) {
+            reject(tooLargeError());
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on("end", () => {
           try {
             let buf = Buffer.concat(chunks);
             const enc = String(res.headers["content-encoding"] ?? "").toLowerCase();
+            const limits = { maxOutputLength: MAX_RESPONSE_BYTES };
             if (enc.includes("gzip")) {
-              buf = zlib.gunzipSync(buf);
+              buf = zlib.gunzipSync(buf, limits);
             } else if (enc.includes("deflate")) {
-              buf = zlib.inflateSync(buf);
+              buf = zlib.inflateSync(buf, limits);
             }
             const outHeaders = new Headers();
             for (const [k, v] of Object.entries(res.headers)) {
@@ -99,19 +148,57 @@ function fetchHttpsIpv4(url, headers, timeoutMs, redirectsLeft = 3) {
               if (Array.isArray(v)) outHeaders.set(k, v.join(", "));
               else if (typeof v === "string") outHeaders.set(k, v);
             }
-            resolve(new Response(buf, { status, headers: outHeaders }));
+            const nullBody = status === 204 || status === 205 || status === 304;
+            resolve(new Response(nullBody ? null : buf, { status, headers: outHeaders }));
           } catch (decodeErr) {
-            reject(decodeErr);
+            reject(decodeErr?.code === "ERR_BUFFER_TOO_LARGE" ? tooLargeError() : decodeErr);
           }
         });
       }
     );
-    req.on("timeout", () => {
-      req.destroy(new Error(`IPv4 HTTPS request timed out after ${timeoutMs}ms`));
-    });
     req.on("error", reject);
     req.end();
   });
+}
+
+/** Reads a fetch Response into memory, aborting as soon as the size limit is exceeded. */
+async function boundResponse(response) {
+  const reader = response?.body?.getReader?.();
+  if (!reader) return response;
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      reader.cancel().catch(() => {});
+      throw tooLargeError();
+    }
+    chunks.push(value);
+  }
+  const headers = new Headers(response.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  return new Response(Buffer.concat(chunks), { status: response.status, headers });
+}
+
+/** Runs a fetch implementation while re-validating every redirect hop against the allowlist. */
+async function fetchFollowingAllowlist(fetchImpl, url, headers, signal) {
+  let current = url;
+  for (let hop = 0; ; hop += 1) {
+    const response = await fetchImpl(current.toString(), {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal
+    });
+    const location = REDIRECT_STATUS.has(response.status) ? response.headers?.get?.("location") : null;
+    if (!location) return boundResponse(response);
+    response.body?.cancel?.().catch(() => {});
+    if (hop >= MAX_REDIRECTS) throw new Error("Too many upstream redirects");
+    current = assertAllowedUrl(new URL(location, current));
+  }
 }
 
 /**
@@ -141,22 +228,17 @@ export async function fetchAllowed(rawUrl, options = {}) {
     ...(options.headers ?? {})
   };
 
+  // One deadline covers connect, redirects and the complete body.
+  const signal = AbortSignal.timeout(timeoutMs);
   let response;
   if (customFetch) {
-    response = await fetchImpl(url.toString(), {
-      method: "GET",
-      headers: reqHeaders,
-      signal: AbortSignal.timeout(timeoutMs)
-    });
+    response = await fetchFollowingAllowlist(fetchImpl, url, reqHeaders, signal);
   } else {
     try {
-      response = await fetchHttpsIpv4(url, reqHeaders, timeoutMs);
-    } catch {
-      response = await fetchImpl(url.toString(), {
-        method: "GET",
-        headers: reqHeaders,
-        signal: AbortSignal.timeout(timeoutMs)
-      });
+      response = await fetchHttpsIpv4(url, reqHeaders, signal);
+    } catch (err) {
+      if (isPolicyError(err)) throw err;
+      response = await fetchFollowingAllowlist(fetchImpl, url, reqHeaders, AbortSignal.timeout(timeoutMs));
     }
   }
 
