@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "generatedAt": "2026-01-15T00:00:00Z",
+  "generatedAt": "2026-12-28T09:45:00.379Z",
   "allowlistedLiveHosts": [
     "aviationweather.gov",
     "opendata.dwd.de",
@@ -94,7 +94,7 @@
       "name": "MeteoSwiss SwissMetNet Automatic Weather Stations",
       "provider": "Federal Office of Meteorology and Climatology MeteoSwiss",
       "country": "CH",
-      "endpoint": "https://data.geo.admin.ch/ch.meteoschweiz.messwerte-aktuell/vqha80.csv",
+      "endpoint": "https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn/jun/ogd-smn_jun_t_now.csv",
       "host": "data.geo.admin.ch",
       "liveSupported": false,
       "license": "CC BY 4.0",
