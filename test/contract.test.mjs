@@ -22,6 +22,7 @@ import { run as runCli } from "../src/cli.mjs";
 import { createMcpHandler, MCP_PROTOCOL_VERSION } from "../src/mcp.mjs";
 import { RateLimiter, buildOpenApiDocument, rateLimitKey, startServer } from "../src/server.mjs";
 
+import { parseGhcnh, parseSwissMetNet } from "../tools/build-data.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_PATH = path.join(ROOT, "src", "cli.mjs");
 const SEED = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "seed.json"), "utf8"));
@@ -311,6 +312,27 @@ describe("parsers & allowlist", () => {
     assert.throws(() => assertAllowedUrl("https://evil.example.com/"), { code: "ERR_DISALLOWED_HOST" });
     assert.throws(() => assertAllowedUrl("https://aviationweather.gov.evil.com/"), { code: "ERR_DISALLOWED_HOST" });
     assert.throws(() => assertAllowedUrl("not a url"), { code: "ERR_INVALID_URL" });
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+describe("seed refresh parsers", () => {
+  const st = { stationId: "X" };
+
+  test("MeteoSwiss: latest row with a temperature, UTC time, km/h wind", () => {
+    const csv =
+      "station_abbr;reference_timestamp;tre200s0;ure200s0;tde200s0;prestas0;dkl010z0;fu3010z0;fu3010z1\n" +
+      "JUN;28.12.2026 09:20;-8.6;96;-9.1;657.3;313;32.4;43.2\nJUN;28.12.2026 09:30;;;;;;;\n";
+    const o = parseSwissMetNet(csv, st);
+    assert.equal(o.observedAt, "2026-12-28T09:20:00.000Z");
+    assert.deepEqual([o.temperatureC, o.pressureHpa, o.windSpeedKt, o.windGustKmh], [-8.6, 657.3, 17.5, 43.2]);
+    assert.equal(parseSwissMetNet(csv.split("\n")[0], st), null);
+  });
+
+  test("GHCNh: wind in m/s, missing columns stay null", () => {
+    const o = parseGhcnh("DATE|temperature|dew_point_temperature|wind_speed\n2026-12-25T01:00:00|11.3||3.32\n", st);
+    assert.equal(o.observedAt, "2026-12-25T01:00:00.000Z");
+    assert.deepEqual([o.temperatureC, o.humidityPct, o.windSpeedKmh, o.pressureHpa], [11.3, null, 12, null]);
   });
 });
 

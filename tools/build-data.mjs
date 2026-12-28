@@ -5,7 +5,9 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { fetchLiveMetar } from "../src/sources/metar.mjs";
+import { createWeatherStations } from "../src/index.mjs";
+import { USER_AGENT, fetchAllowed } from "../src/sources/http.mjs";
+import { calculateRelativeHumidity, fetchLiveMetar, parseMetarObservation } from "../src/sources/metar.mjs";
 import { SQLITE_SCHEMA_SQL } from "../src/sqlite.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -22,6 +24,8 @@ Options:
   --output <path>    Output SQLite file path (default: data/stations.sqlite)
   --seed <path>      Input seed JSON path (default: data/seed.json)
   --refresh-live     Refresh baseline METAR observations from aviationweather.gov
+  --refresh-seed     Rewrite data/seed.json and its copies with current observations
+                     from every source; fails without writing if a station has none
   --dry-run          Validate seed catalog and build in-memory without writing files
   --help, -h         Show this help message
 `;
@@ -35,6 +39,7 @@ function parseCliArgs(argv) {
     outputPath: DEFAULT_OUTPUT_PATH,
     seedPath: DEFAULT_SEED_PATH,
     refreshLive: false,
+    refreshSeed: false,
     dryRun: false,
     help: false
   };
@@ -47,6 +52,8 @@ function parseCliArgs(argv) {
       opts.dryRun = true;
     } else if (arg === "--refresh-live") {
       opts.refreshLive = true;
+    } else if (arg === "--refresh-seed") {
+      opts.refreshSeed = true;
     } else if (arg === "--output" && argv[i + 1]) {
       opts.outputPath = path.resolve(argv[i + 1]);
       i += 1;
@@ -84,6 +91,136 @@ function validateStationRecord(st, idx) {
   if (!st.sampleObservation || typeof st.sampleObservation !== "object") {
     throw new Error(`Station ${st.stationId} missing sampleObservation`);
   }
+}
+
+const num = (value) => (value === undefined || value.trim() === "" ? null : Number(value));
+const kmhToKt = (kmh) => (kmh === null ? null : Number((kmh / 1.852).toFixed(1)));
+
+function measuredObservation(station, source, observedAt, values) {
+  return {
+    stationId: station.stationId,
+    observedAt: new Date(observedAt).toISOString(),
+    source,
+    isLive: false,
+    temperatureC: values.temperatureC,
+    dewpointC: values.dewpointC,
+    humidityPct: values.humidityPct,
+    pressureHpa: values.pressureHpa,
+    windDirectionDeg: values.windDirectionDeg,
+    windSpeedKt: kmhToKt(values.windSpeedKmh),
+    windSpeedKmh: values.windSpeedKmh,
+    windGustKmh: values.windGustKmh,
+    visibilityM: null,
+    cloudCover: null,
+    condition: null,
+    rawMetar: null
+  };
+}
+
+/** Latest complete row of a MeteoSwiss SwissMetNet 10-minute CSV (times are UTC). */
+export function parseSwissMetNet(csv, station) {
+  const [head, ...rows] = csv.trim().split(/\r?\n/).map((line) => line.split(";"));
+  const at = (row, name) => num(row[head.indexOf(name)]);
+  const row = rows.reverse().find((r) => at(r, "tre200s0") !== null);
+  if (!row) return null;
+  const [, d, m, y, time] = /^(\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)$/.exec(row[1]);
+  return measuredObservation(station, "meteoswiss", `${y}-${m}-${d}T${time}:00Z`, {
+    temperatureC: at(row, "tre200s0"),
+    dewpointC: at(row, "tde200s0"),
+    humidityPct: at(row, "ure200s0"),
+    pressureHpa: at(row, "prestas0"),
+    windDirectionDeg: at(row, "dkl010z0"),
+    windSpeedKmh: at(row, "fu3010z0"),
+    windGustKmh: at(row, "fu3010z1")
+  });
+}
+
+/** Latest row with a temperature of a NOAA GHCNh station file (times are UTC, wind in m/s). */
+export function parseGhcnh(psv, station) {
+  const [head, ...rows] = psv.trim().split(/\r?\n/).map((line) => line.split("|"));
+  const at = (row, name) => num(row[head.indexOf(name)]);
+  const kmh = (ms) => (ms === null ? null : Number((ms * 3.6).toFixed(1)));
+  const row = rows.reverse().find((r) => at(r, "temperature") !== null);
+  if (!row) return null;
+  const temperatureC = at(row, "temperature");
+  const dewpointC = at(row, "dew_point_temperature");
+  return measuredObservation(station, "noaa-isd-ghcnh", `${row[head.indexOf("DATE")]}Z`, {
+    temperatureC,
+    dewpointC,
+    humidityPct: at(row, "relative_humidity") ?? calculateRelativeHumidity(temperatureC, dewpointC),
+    pressureHpa: at(row, "station_level_pressure"),
+    windDirectionDeg: at(row, "wind_direction"),
+    windSpeedKmh: kmh(at(row, "wind_speed")),
+    windGustKmh: kmh(at(row, "wind_gust"))
+  });
+}
+
+/** GHCNh ids of stations without METAR reports. */
+const GHCNH_IDS = { "GHCN-MLO": "USW00021514" };
+
+async function fetchText(url, fetchImpl = globalThis.fetch) {
+  const res = await fetchImpl(url, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(60000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  return res.text();
+}
+
+/** Replaces every bundled sample by a current observation of the same station. */
+export async function refreshSeed({ fetchImpl } = {}) {
+  const seed = JSON.parse(fs.readFileSync(DEFAULT_SEED_PATH, "utf8"));
+  const client = createWeatherStations();
+  const fresh = new Map();
+
+  const metar = seed.stations.filter((s) => s.icaoId && s.network !== "met-norway");
+  const byIcao = new Map();
+  for (let i = 0; i < metar.length; i += 40) {
+    for (const o of await fetchLiveMetar(metar.slice(i, i + 40).map((s) => s.icaoId), { fetchImpl })) {
+      byIcao.set(o.stationId, o);
+    }
+  }
+  const late = metar.filter((s) => !byIcao.has(s.icaoId)).map((s) => s.icaoId);
+  if (late.length > 0) {
+    // Stations that skipped the current cycle: take their latest report of the last two days.
+    const url = `https://aviationweather.gov/api/data/metar?ids=${late.join(",")}&format=json&hours=48`;
+    const text = await (await fetchAllowed(url, { fetchImpl })).text();
+    for (const o of (text.trim() ? JSON.parse(text) : []).map((item) => parseMetarObservation(item))) {
+      if (!byIcao.has(o.stationId) || byIcao.get(o.stationId).observedAt < o.observedAt) byIcao.set(o.stationId, o);
+    }
+  }
+  for (const s of metar) if (byIcao.has(s.icaoId)) fresh.set(s.stationId, byIcao.get(s.icaoId));
+
+  for (const s of seed.stations.filter((x) => !metar.includes(x))) {
+    if (s.network === "meteoswiss") {
+      const code = s.stationId.replace("MSW-", "").toLowerCase();
+      const url = `https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn/${code}/ogd-smn_${code}_t_now.csv`;
+      fresh.set(s.stationId, parseSwissMetNet(await fetchText(url, fetchImpl), s));
+    } else if (GHCNH_IDS[s.stationId]) {
+      const year = new Date().getUTCFullYear();
+      const url = `https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/${year}/psv/GHCNh_${GHCNH_IDS[s.stationId]}_${year}.psv`;
+      fresh.set(s.stationId, parseGhcnh(await fetchText(url, fetchImpl), s));
+    } else {
+      const { fallback, fallbackReason, ...o } = await client.getLatestObservation(s.stationId, { live: true, fetchImpl });
+      if (!fallback) fresh.set(s.stationId, o);
+    }
+  }
+
+  const missing = seed.stations.filter((s) => !fresh.get(s.stationId)).map((s) => s.stationId);
+  if (missing.length > 0) throw new Error(`No current observation for ${missing.join(", ")}; nothing written`);
+
+  for (const s of seed.stations) {
+    s.sampleObservation = { ...fresh.get(s.stationId), stationId: s.stationId, isLive: false };
+  }
+  seed.generatedAt = new Date().toISOString();
+  const seedText = `${JSON.stringify(seed, null, 2)}\n`;
+  const sourcesPath = path.join(ROOT_DIR, "data", "SOURCES.json");
+  const sourcesText = fs
+    .readFileSync(sourcesPath, "utf8")
+    .replace(/("generatedAt": ")[^"]*"/, `$1${seed.generatedAt}"`);
+  const python = path.join(ROOT_DIR, "python", "shadojus_weather_stations", "data");
+  for (const file of [DEFAULT_SEED_PATH, path.join(ROOT_DIR, "docs", "stations.json"), path.join(python, "seed.json")]) {
+    fs.writeFileSync(file, seedText, "utf8");
+  }
+  for (const file of [sourcesPath, path.join(python, "SOURCES.json")]) fs.writeFileSync(file, sourcesText, "utf8");
+  return { stationCount: seed.stations.length, generatedAt: seed.generatedAt };
 }
 
 export async function buildStationDatabase(options = {}) {
@@ -246,6 +383,12 @@ if (isMainModule()) {
     const args = parseCliArgs(process.argv.slice(2));
     if (args.help) {
       process.stdout.write(HELP_TEXT);
+      process.exit(0);
+    }
+
+    if (args.refreshSeed) {
+      const { stationCount, generatedAt } = await refreshSeed();
+      process.stdout.write(`Refreshed ${stationCount} stations in data/seed.json and its copies (${generatedAt})\n`);
       process.exit(0);
     }
 

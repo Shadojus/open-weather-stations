@@ -14,8 +14,8 @@ export interface Observation {
   windSpeedKmh: number | null;
   windGustKmh: number | null;
   visibilityM: number | null;
-  cloudCover: string;
-  condition: string;
+  cloudCover: string | null;
+  condition: string | null;
   rawMetar: string | null;
 }
 

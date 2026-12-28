@@ -124,6 +124,7 @@ The code is MIT licensed (see [LICENSE](LICENSE)); the data keeps its original l
 npm run build:data                     # data/seed.json -> data/stations.sqlite (+ SHA-256 manifest)
 node tools/build-data.mjs --dry-run    # validate only
 node tools/build-data.mjs --refresh-live   # refresh sample observations from aviationweather.gov
+node tools/build-data.mjs --refresh-seed   # renew the bundled samples in data/seed.json and its copies from all sources
 ```
 
 When `data/stations.sqlite` exists it is picked up automatically.
