@@ -216,10 +216,35 @@ def _parse_localized_num(raw: Any) -> Optional[float]:
         return None
 
 
-def _map_cloud_pct_or_octas(val: Optional[float]) -> str:
-    if val is None or not math.isfinite(val):
+METNO_SYMBOL_MAP = {
+    "clearsky": "Clear",
+    "fair": "Fair",
+    "partlycloudy": "Partly Cloudy",
+    "cloudy": "Overcast",
+    "fog": "Fog",
+    "lightrain": "Light Rain",
+    "rain": "Rain",
+    "heavyrain": "Heavy Rain",
+    "lightrainshowers": "Light Rain Showers",
+    "rainshowers": "Rain Showers",
+    "heavyrainshowers": "Heavy Rain Showers",
+    "lightsleet": "Light Sleet",
+    "sleet": "Sleet",
+    "heavysleet": "Heavy Sleet",
+    "lightsnow": "Light Snow",
+    "snow": "Snow",
+    "heavysnow": "Heavy Snow",
+    "lightsnowshowers": "Light Snow Showers",
+    "snowshowers": "Snow Showers",
+    "heavysnowshowers": "Heavy Snow Showers",
+    "rainandthunder": "Thunderstorm with Rain",
+    "snowandthunder": "Thunderstorm with Snow",
+}
+
+
+def _map_cloud_pct(pct: Optional[float]) -> str:
+    if pct is None or not math.isfinite(pct):
         return "SCT"
-    pct = (val / 8.0) * 100.0 if val <= 8 else val
     if pct <= 5:
         return "CLR"
     if pct <= 25:
@@ -229,6 +254,13 @@ def _map_cloud_pct_or_octas(val: Optional[float]) -> str:
     if pct <= 87:
         return "BKN"
     return "OVC"
+
+
+def _map_cloud_pct_or_octas(val: Optional[float]) -> str:
+    if val is None or not math.isfinite(val):
+        return "SCT"
+    pct = (val / 8.0) * 100.0 if val <= 8 else val
+    return _map_cloud_pct(pct)
 
 
 def _now_iso() -> str:
@@ -265,7 +297,10 @@ def _parse_dwd_datetime(date_str: str, time_str: str) -> str:
         year += 2000
     hour = int(tm.group(1)) if tm else 0
     minute = int(tm.group(2)) if tm else 0
-    return datetime(year, month, day, hour, minute, 0, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        return datetime(year, month, day, hour, minute, 0, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return _now_iso()
 
 
 def parse_dwd_poi_csv(
@@ -813,15 +848,16 @@ class WeatherStations:
         wdir = _num(details.get("wind_from_direction"))
         wms = _num(details.get("wind_speed"))
         gms = _num(details.get("wind_speed_of_gust"))
-        cloud_cover = _map_cloud_pct_or_octas(_num(details.get("cloud_area_fraction")))
+        cloud_cover = _map_cloud_pct(_num(details.get("cloud_area_fraction")))
         sym = (
             (((entry.get("data") or {}).get("next_1_hours") or {}).get("summary") or {}).get("symbol_code")
             or (((entry.get("data") or {}).get("next_6_hours") or {}).get("summary") or {}).get("symbol_code")
+            or (((entry.get("data") or {}).get("next_12_hours") or {}).get("summary") or {}).get("symbol_code")
         )
         cond = CLOUD_CONDITION.get(cloud_cover, "Fair")
         if isinstance(sym, str) and sym.strip():
             base_sym = re.sub(r"_(day|night|polartwilight)$", "", _clean_text(sym, 64).lower())
-            cond = base_sym.replace("_", " ").title()
+            cond = METNO_SYMBOL_MAP.get(base_sym) or base_sym.replace("_", " ").title()
         return {
             "stationId": station_id,
             "observedAt": _iso_utc(entry.get("time")),

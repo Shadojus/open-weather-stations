@@ -77,8 +77,8 @@ export function parseMetNorwayForecast(payload, options = {}) {
 
   const nowMs = options.nowMs ?? Date.now();
   let chosen = series[0];
-  let bestDelta = Math.abs(Date.parse(series[0]?.time ?? "") - nowMs);
-  for (let i = 1; i < Math.min(series.length, 12); i += 1) {
+  let bestDelta = Infinity;
+  for (let i = 0; i < Math.min(series.length, 12); i += 1) {
     const delta = Math.abs(Date.parse(series[i]?.time ?? "") - nowMs);
     if (Number.isFinite(delta) && delta < bestDelta) {
       bestDelta = delta;

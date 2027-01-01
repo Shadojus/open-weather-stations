@@ -205,6 +205,50 @@ class T(unittest.TestCase):
             self.assertTrue(-90 <= s["lat"] <= 90)
             self.assertTrue(-180 <= s["lng"] <= 180)
 
+    def test_metno_cloud_percent_and_symbol_parity(self):
+        payload = {
+            "properties": {
+                "timeseries": [
+                    {
+                        "time": "2026-06-01T12:00:00Z",
+                        "data": {
+                            "instant": {"details": {"air_temperature": 12.3, "cloud_area_fraction": 7.5}},
+                            "next_1_hours": {"summary": {"symbol_code": "partlycloudy_day"}},
+                        },
+                    }
+                ]
+            }
+        }
+        ws = WeatherStations(opener=lambda _u, _t: json.dumps(payload).encode("utf-8"))
+        obs = ws._fetch_live_metno(59.9, 10.7, "METNO-OSLO")
+        self.assertEqual(obs["cloudCover"], "FEW")
+        self.assertEqual(obs["condition"], "Partly Cloudy")
+
+        payload_clear = {
+            "properties": {
+                "timeseries": [
+                    {
+                        "time": "2026-06-01T12:00:00Z",
+                        "data": {
+                            "instant": {"details": {"air_temperature": 15.0, "cloud_area_fraction": 3.0}},
+                            "next_1_hours": {"summary": {"symbol_code": "clearsky_day"}},
+                        },
+                    }
+                ]
+            }
+        }
+        ws_clear = WeatherStations(opener=lambda _u, _t: json.dumps(payload_clear).encode("utf-8"))
+        obs_clear = ws_clear._fetch_live_metno(59.9, 10.7, "METNO-OSLO")
+        self.assertEqual(obs_clear["cloudCover"], "CLR")
+        self.assertEqual(obs_clear["condition"], "Clear")
+
+    def test_dwd_csv_malformed_date_does_not_crash(self):
+        from shadojus_weather_stations.client import parse_dwd_poi_csv
+
+        obs = parse_dwd_poi_csv("Datum;Zeit;temperature\n32.01.26;12:00;4,5")
+        self.assertEqual(obs["temperatureC"], 4.5)
+        self.assertTrue(obs["observedAt"].endswith("Z"))
+
 
 if __name__ == "__main__":
     unittest.main()
