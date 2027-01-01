@@ -98,11 +98,13 @@ function resolveDayHourMinUtc(ddhhmm, now = new Date()) {
   const hour = Number.parseInt(m[2], 10);
   const minute = Number.parseInt(m[3], 10);
 
-  const candidate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), day, hour, minute, 0));
-  if (candidate.getTime() - now.getTime() > 36 * 3600 * 1000) {
-    candidate.setUTCMonth(candidate.getUTCMonth() - 1);
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  let candidate = new Date(Date.UTC(year, month, day, hour, minute, 0));
+  if (candidate.getUTCDate() !== day || candidate.getTime() - now.getTime() > 36 * 3600 * 1000) {
+    candidate = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
   }
-  return candidate.toISOString();
+  return Number.isNaN(candidate.getTime()) ? now.toISOString() : candidate.toISOString();
 }
 
 function parseVisibilityToken(tokens, idx) {

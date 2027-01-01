@@ -752,3 +752,43 @@ describe("MCP", () => {
     }
   });
 });
+
+describe("parser edge cases & malformed upstream dates", () => {
+  test("parseMetarText resolves month rollovers into shorter months accurately", () => {
+    const cases = [
+      ["2026-04-01T00:10:00Z", "312350Z", "2026-03-31T23:50:00.000Z"],
+      ["2026-02-01T00:10:00Z", "312350Z", "2026-01-31T23:50:00.000Z"],
+      ["2026-02-01T00:10:00Z", "302350Z", "2026-01-30T23:50:00.000Z"],
+      ["2026-01-01T00:10:00Z", "312350Z", "2025-12-31T23:50:00.000Z"],
+    ];
+    for (const [refIso, token, expected] of cases) {
+      const obs = parseMetarText(`EDDM ${token} 27010KT 9999 FEW030 10/05 Q1015`, {
+        referenceDate: new Date(refIso),
+      });
+      assert.equal(obs.observedAt, expected, `${refIso} + ${token}`);
+    }
+  });
+
+  test("parseMetNorwayForecast skips a malformed first timestamp and picks the closest valid entry", () => {
+    const obs = parseMetNorwayForecast(
+      {
+        properties: {
+          timeseries: [
+            { time: "not-a-date", data: { instant: { details: { air_temperature: 99 } } } },
+            { time: "2026-06-01T12:00:00Z", data: { instant: { details: { air_temperature: 12.3, cloud_area_fraction: 7.5 } } } },
+          ],
+        },
+      },
+      { stationId: "METNO-OSLO", nowMs: Date.parse("2026-06-01T12:00:00Z") }
+    );
+    assert.equal(obs.observedAt, "2026-06-01T12:00:00.000Z");
+    assert.equal(obs.temperatureC, 12.3);
+    assert.equal(obs.cloudCover, "FEW");
+  });
+
+  test("parseDwdPoiCsv handles malformed ISO-like date in column 0 without throwing", () => {
+    const obs = parseDwdPoiCsv("col0;col1;temperature\n2026-99-99T00:00:00Z;x;10.5");
+    assert.equal(obs.temperatureC, 10.5);
+    assert.ok(!Number.isNaN(Date.parse(obs.observedAt)));
+  });
+});

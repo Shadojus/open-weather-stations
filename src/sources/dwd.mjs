@@ -176,7 +176,8 @@ export function parseDwdPoiCsv(csvText, options = {}) {
     } else if (iDate !== -1) {
       observedAt = parseDwdDateTime(cols[iDate], iTime !== -1 ? cols[iTime] : "00:00");
     } else if (/^\d{4}-\d{2}-\d{2}/.test(cols[0])) {
-      observedAt = new Date(cols[0]).toISOString();
+      const dt = new Date(cols[0]);
+      observedAt = Number.isNaN(dt.getTime()) ? new Date().toISOString() : dt.toISOString();
     } else {
       observedAt = parseDwdDateTime(cols[0], cols[1]);
     }
